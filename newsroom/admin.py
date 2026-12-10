@@ -9,7 +9,10 @@ from django.utils.translation import gettext_lazy as _
 from django.db.models import Count, Sum
 from django.db.models import F
 from django.utils.html import format_html, mark_safe
-from django.urls import reverse
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponseNotAllowed
+from django.shortcuts import get_object_or_404, redirect
+from django.urls import path, reverse
 
 from filebrowser.settings import ADMIN_VERSIONS, VERSIONS
 from letters.admin import LetterInline
@@ -391,20 +394,73 @@ class ArticleHistoryAdmin(admin.ModelAdmin):
         entry = self.get_object(request, object_id)
         extra_context = extra_context or {}
         if entry is not None:
-            extra_context.update(self.history_context(entry))
+            extra_context.update(self.history_context(request, entry))
         return super().change_view(request, object_id, form_url, extra_context)
 
-    def history_context(self, entry):
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/revert/<str:field>/",
+                self.admin_site.admin_view(self.revert_view),
+                name="newsroom_articlehistory_revert",
+            ),
+        ] + super().get_urls()
+
+    @staticmethod
+    def can_revert(request):
+        return request.user.has_perm("newsroom.change_article")
+
+    def revert_view(self, request, object_id, field):
+        """Put one field of the article back to its value before this
+        change. The revert is saved as an ordinary edit, so it gets its own
+        history entry.
+        """
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.can_revert(request):
+            raise PermissionDenied
+        if field not in models.ArticleHistory.REVERTIBLE_FIELDS:
+            raise Http404("This field can't be reverted.")
+        entry = get_object_or_404(models.ArticleHistory, pk=object_id)
+        found, previous = entry.previous_value(field)
+        if not found or field not in entry.fields_changed:
+            raise Http404("This change has nothing to revert for this field.")
+        label = history_diff.label(field)
+        article = models.Article.objects.get(pk=entry.article_id)
+        if getattr(article, field) == previous:
+            messages.info(request, f"{label} already has that value.")
+        else:
+            setattr(article, field, previous)
+            article.user = request.user
+            article.history_user = request.user
+            article.save()
+            messages.success(
+                request, f"{label} reverted to its value before this change."
+            )
+        return redirect(
+            reverse("admin:newsroom_articlehistory_changelist")
+            + f"?article__id__exact={entry.article_id}"
+        )
+
+    def history_context(self, request, entry):
         sections = []
         for name in models.ArticleHistory.TRACKED_FIELDS:
             if name not in entry.fields_changed:
                 continue
             found, previous = entry.previous_value(name)
-            sections.append(
-                history_diff.field_section(
-                    name, found, previous, entry.fields_changed[name]
-                )
+            section = history_diff.field_section(
+                name, found, previous, entry.fields_changed[name]
             )
+            if (
+                found
+                and name in models.ArticleHistory.REVERTIBLE_FIELDS
+                and self.can_revert(request)
+            ):
+                section["revert_url"] = reverse(
+                    "admin:newsroom_articlehistory_revert", args=[entry.pk, name]
+                )
+                section["changes_since"] = entry.changes_since(name)
+            sections.append(section)
         ids = list(
             models.ArticleHistory.objects.filter(article_id=entry.article_id)
             .order_by("created", "pk")
