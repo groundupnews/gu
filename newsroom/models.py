@@ -864,9 +864,7 @@ class Article(models.Model):
         values = {
             name: getattr(self, name) for name in ArticleHistory.TEXT_FIELDS
         }
-        values["published"] = (
-            self.published.isoformat() if self.published else None
-        )
+        values["published"] = ArticleHistory.format_published(self.published)
         for name in ArticleHistory.FK_FIELDS:
             obj = getattr(self, name)
             values[name] = {"id": obj.pk, "name": obj.name} if obj else None
@@ -892,9 +890,7 @@ class Article(models.Model):
         if row is None:
             return None
         values = {name: row[name] for name in ArticleHistory.TEXT_FIELDS}
-        values["published"] = (
-            row["published"].isoformat() if row["published"] else None
-        )
+        values["published"] = ArticleHistory.format_published(row["published"])
         for name in ArticleHistory.FK_FIELDS:
             pk = row[name + "_id"]
             values[name] = (
@@ -1126,6 +1122,18 @@ class ArticleHistory(models.Model):
         ordering = ["-created", "-pk"]
         verbose_name_plural = "article histories"
 
+    @staticmethod
+    def format_published(published):
+        """The publish time as recorded: UTC, to the minute. The database
+        returns UTC but the edit form gives local time, and the form's
+        picker drops seconds, so anything finer would log changes that
+        aren't real.
+        """
+        if published is None:
+            return None
+        published = published.astimezone(datetime.timezone.utc)
+        return published.replace(second=0, microsecond=0).isoformat()
+
     def previous_value(self, field):
         """The value field had before this entry, from the latest earlier
         entry for the article that recorded it. Returns (found, value).
@@ -1140,7 +1148,8 @@ class ArticleHistory(models.Model):
         return False, None
 
     def __str__(self):
-        return f"{self.article_id} {self.created:%Y-%m-%d %H:%M} {self.user or ''}"
+        created = timezone.localtime(self.created)
+        return f"{self.article_id} {created:%Y-%m-%d %H:%M} {self.user or ''}"
 
 
 class UserEdit(models.Model):

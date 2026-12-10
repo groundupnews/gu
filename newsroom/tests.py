@@ -604,11 +604,48 @@ class ArticleHistoryTest(TestCase):
         self.assertIsNone(second.user)
         self.assertEqual(list(third.fields_changed), ["published"])
         self.assertEqual(
-            third.fields_changed["published"], article.published.isoformat()
+            third.fields_changed["published"],
+            ArticleHistory.format_published(article.published),
         )
         self.assertEqual(second.previous_value("title"), (True, "Hello"))
         self.assertEqual(third.previous_value("published"), (True, None))
         self.assertEqual(first.previous_value("title"), (False, None))
+
+    def test_same_publish_time_in_another_time_zone_is_not_a_change(self):
+        # The edit form gives the publish time in local time (SAST); the
+        # database gives it back in UTC.
+        import zoneinfo
+
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.publish_now()
+        article = Article.objects.get(pk=article.pk)
+        count = len(self.entries(article))
+        article.published = article.published.astimezone(
+            zoneinfo.ZoneInfo("Africa/Johannesburg")
+        )
+        article.save()
+        self.assertEqual(len(self.entries(article)), count)
+
+    def test_publish_time_change_is_recorded_in_utc(self):
+        import zoneinfo
+
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.published = datetime.datetime(
+            2026, 12, 10, 10, 0, tzinfo=zoneinfo.ZoneInfo("Africa/Johannesburg")
+        )
+        article.save()
+        self.assertEqual(
+            self.entries(article)[-1].fields_changed,
+            {"published": "2026-12-10T08:00:00+00:00"},
+        )
+
+    def test_seconds_dropped_by_edit_form_are_not_a_change(self):
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.publish_now()
+        count = len(self.entries(article))
+        article.published = article.published.replace(second=0, microsecond=0)
+        article.save()
+        self.assertEqual(len(self.entries(article)), count)
 
     def test_byline_change_is_recorded(self):
         article = Article.objects.create(title="Hello", category=self.news)
@@ -729,8 +766,42 @@ class ArticleHistoryTest(TestCase):
             reverse("admin:newsroom_articlehistory_change", args=[change.pk])
         )
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Mine &lt;b&gt;changed&lt;/b&gt;")
-        self.assertNotContains(response, "Mine <b>changed</b>")
+        self.assertContains(response, "Change 2 of 2")
+        self.assertContains(response, "&larr; Previous change</a>")
+        self.assertContains(
+            response, "<ins> &lt;b&gt;changed&lt;/b&gt;</ins>", html=False
+        )
+        self.assertNotContains(response, "<b>changed</b>")
+
+    def test_admin_detail_shows_body_diff_and_values(self):
+        paras = [f"<p>Paragraph {n}.</p>" for n in range(1, 9)]
+        article = Article.objects.create(
+            title="Body", category=self.news, body="\n".join(paras)
+        )
+        paras[4] = "<p>Paragraph five, rewritten.</p>"
+        article.body = "\n".join(paras)
+        article.category = self.opinion
+        article.save()
+        self.client.force_login(self.editor)
+        first, change = self.entries(article)
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[change.pk])
+        )
+        content = response.content.decode()
+        # The second save also adds the tracking pixel to paragraph 5.
+        self.assertIn(
+            "<del>5.</del><ins>five, rewritten.[tracking pixel]</ins>", content
+        )
+        self.assertIn("unchanged paragraphs", content)
+        self.assertNotIn("Paragraph 1.", content)  # collapsed
+        self.assertIn("Paragraph 4.", content)  # context
+        self.assertIn('<span class="before">News</span>', content)
+        self.assertIn('<span class="after">Opinion</span>', content)
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[first.pk])
+        )
+        self.assertContains(response, "(starting value)")
+        self.assertContains(response, "Next change &rarr;</a>", html=False)
 
     def test_admin_history_is_read_only(self):
         article = Article.objects.create(title="Mine", category=self.news)
@@ -744,6 +815,45 @@ class ArticleHistoryTest(TestCase):
         self.client.post(url, {"fields_changed": "{}"})
         entry.refresh_from_db()
         self.assertEqual(entry.fields_changed["title"], "Mine")
+
+
+class HistoryDiffTest(TestCase):
+    def test_inline_diff_marks_words_and_escapes(self):
+        from newsroom.history_diff import inline_diff
+
+        self.assertEqual(
+            inline_diff("The <b>cat</b> sat", "The <b>dog</b> sat"),
+            "The &lt;b&gt;<del>cat</del><ins>dog</ins>&lt;/b&gt; sat",
+        )
+
+    def test_inline_diff_joins_changes_split_by_spaces(self):
+        from newsroom.history_diff import inline_diff
+
+        self.assertEqual(
+            inline_diff("date is the end of the year.", "date is February 2027."),
+            "date is <del>the end of the year.</del><ins>February 2027.</ins>",
+        )
+
+    def test_block_diff_collapses_unchanged_paragraphs(self):
+        from newsroom.history_diff import block_diff
+
+        old = "".join(f"<p>{n}</p>" for n in range(10))
+        new = old.replace("<p>5</p>", "<p>five</p>")
+        kinds = [row["kind"] for row in block_diff(old, new)]
+        self.assertEqual(
+            kinds, ["skipped", "same", "changed", "same", "skipped"]
+        )
+        rows = block_diff(old, new)
+        self.assertEqual(rows[0]["count"], 4)
+        self.assertEqual(rows[-1]["count"], 3)
+
+    def test_publish_time_shown_in_local_time(self):
+        from newsroom.history_diff import format_value
+
+        self.assertEqual(
+            format_value("published", "2026-12-10T08:00:00+00:00"),
+            "10 December 2026, 10:00",
+        )
 
 
 class ArticleDetailTest(TestCase):

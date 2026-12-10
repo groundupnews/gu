@@ -19,7 +19,7 @@ from republisher.admin import RepublisherInline
 from socialmedia.admin import TweetInline
 from socialmedia.common import SCHEDULE_RESULTS
 
-from . import models, utils
+from . import history_diff, models, utils
 from .forms import VideoRolesField
 
 # Used to select sizes of images
@@ -348,15 +348,14 @@ class TopicAdmin(admin.ModelAdmin):
 
 class ArticleHistoryAdmin(admin.ModelAdmin):
     """Read-only log of changes to articles. Anyone who may edit articles
-    may view it.
+    may view it. The detail page shows a diff of each changed field.
     """
 
     list_display = ("created", "article_link", "user", "changed_fields")
     list_select_related = ("article", "user")
     search_fields = ["article__title"]
     date_hierarchy = "created"
-    fields = ("article_link", "user", "created", "changes")
-    readonly_fields = fields
+    change_form_template = "admin/newsroom/articlehistory/change_form.html"
 
     def has_view_permission(self, request, obj=None):
         return request.user.has_perm(
@@ -383,41 +382,53 @@ class ArticleHistoryAdmin(admin.ModelAdmin):
     @admin.display(description="Fields changed")
     def changed_fields(self, obj):
         return ", ".join(
-            name
+            history_diff.label(name)
             for name in models.ArticleHistory.TRACKED_FIELDS
             if name in obj.fields_changed
         )
 
-    @staticmethod
-    def _show(value):
-        if isinstance(value, dict):
-            value = value.get("name")
-        if value is None:
-            return mark_safe("<em>(none)</em>")
-        return format_html(
-            '<pre style="white-space: pre-wrap; margin: 0">{}</pre>', value
-        )
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        entry = self.get_object(request, object_id)
+        extra_context = extra_context or {}
+        if entry is not None:
+            extra_context.update(self.history_context(entry))
+        return super().change_view(request, object_id, form_url, extra_context)
 
-    @admin.display(description="Changes")
-    def changes(self, obj):
-        rows = []
+    def history_context(self, entry):
+        sections = []
         for name in models.ArticleHistory.TRACKED_FIELDS:
-            if name not in obj.fields_changed:
+            if name not in entry.fields_changed:
                 continue
-            found, previous = obj.previous_value(name)
-            rows.append(
-                format_html(
-                    "<tr><th>{}</th><td>{}</td><td>{}</td></tr>",
-                    name,
-                    self._show(previous) if found else mark_safe("<em>-</em>"),
-                    self._show(obj.fields_changed[name]),
+            found, previous = entry.previous_value(name)
+            sections.append(
+                history_diff.field_section(
+                    name, found, previous, entry.fields_changed[name]
                 )
             )
-        return format_html(
-            "<table><tr><th>Field</th><th>Before</th><th>After</th></tr>"
-            "{}</table>",
-            mark_safe("".join(rows)),
+        ids = list(
+            models.ArticleHistory.objects.filter(article_id=entry.article_id)
+            .order_by("created", "pk")
+            .values_list("pk", flat=True)
         )
+        position = ids.index(entry.pk)
+
+        def entry_url(pk):
+            return reverse("admin:newsroom_articlehistory_change", args=[pk])
+
+        return {
+            "entry": entry,
+            "fields": [s for s in sections if s["field"] != "body"],
+            "body": next((s for s in sections if s["field"] == "body"), None),
+            "position": position + 1,
+            "total": len(ids),
+            "previous_url": entry_url(ids[position - 1]) if position > 0 else None,
+            "next_url": (
+                entry_url(ids[position + 1]) if position < len(ids) - 1 else None
+            ),
+            "all_url": reverse("admin:newsroom_articlehistory_changelist")
+            + f"?article__id__exact={entry.article_id}",
+            "edit_url": entry.article.get_absolute_url() + "?edit=y",
+        }
 
 
 admin.site.register(models.Article, ArticleAdmin)
