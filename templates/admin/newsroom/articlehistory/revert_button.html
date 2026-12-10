@@ -1,0 +1,12 @@
+{% comment %}
+Revert button for one field of an ArticleHistory entry. Needs "section"
+with label, revert_url and changes_since: the number of later changes to
+the field, which reverting also undoes.
+{% endcomment %}
+<form class="history-revert" method="post" action="{{ section.revert_url }}"
+      data-confirm="Put the {{ section.label|lower }} back to its value before this change?{% if section.changes_since %}
+
+It has been changed {{ section.changes_since }} time{{ section.changes_since|pluralize }} since. Reverting will undo {% if section.changes_since == 1 %}that change{% else %}those changes{% endif %} too.{% endif %}">
+  {% csrf_token %}
+  <button type="submit" title="Put the {{ section.label|lower }} back to its value before this change">Revert</button>
+</form>

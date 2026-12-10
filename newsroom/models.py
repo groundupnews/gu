@@ -1107,6 +1107,8 @@ class ArticleHistory(models.Model):
     TEXT_FIELDS = ("title", "subtitle", "body", "cached_byline")
     FK_FIELDS = ("category", "region", "main_topic")
     TRACKED_FIELDS = TEXT_FIELDS + ("published",) + FK_FIELDS + ("stickiness",)
+    # Fields the admin can put back to their value before a change.
+    REVERTIBLE_FIELDS = ("title", "subtitle", "body")
 
     article = models.ForeignKey(
         Article, on_delete=models.CASCADE, related_name="history"
@@ -1146,6 +1148,18 @@ class ArticleHistory(models.Model):
             if field in entry.fields_changed:
                 return True, entry.fields_changed[field]
         return False, None
+
+    def changes_since(self, field):
+        """How many later entries for the article changed field."""
+        return (
+            ArticleHistory.objects.filter(article_id=self.article_id)
+            .filter(
+                models.Q(created__gt=self.created)
+                | models.Q(created=self.created, pk__gt=self.pk)
+            )
+            .filter(fields_changed__has_key=field)
+            .count()
+        )
 
     def __str__(self):
         created = timezone.localtime(self.created)

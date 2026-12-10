@@ -80,6 +80,29 @@
   }
   .history del + ins { margin-left: 3px; }
   .history-none { font-style: italic; color: #999; }
+  .history-box > h2 { display: flex; align-items: center; gap: 8px; }
+  .history-box > h2 .history-revert { margin-left: auto; }
+  .history-fields td.history-revert-cell { width: 1%; white-space: nowrap; text-align: right; }
+  .history-revert { display: inline; margin: 0; }
+  /* Grappelli styles buttons with a fixed size; undo that. */
+  #content-main.history form.history-revert button {
+    width: auto;
+    min-width: 0;
+    height: auto;
+    line-height: 1.6;
+    overflow: visible;
+    box-shadow: none;
+    font: inherit;
+    font-size: 12px;
+    font-weight: normal;
+    padding: 2px 10px;
+    cursor: pointer;
+    color: #333;
+    background: #fff;
+    border: 1px solid #bbb;
+    border-radius: 3px;
+  }
+  #content-main.history form.history-revert button:hover { background: #eee; border-color: #999; }
 </style>
 {% endblock %}
 
@@ -130,6 +153,9 @@
             {% if section.after %}<span class="after">{{ section.after }}</span>{% else %}<span class="history-none">(none)</span>{% endif %}
           {% endif %}
         </td>
+        <td class="history-revert-cell">
+          {% if section.revert_url %}{% include "admin/newsroom/articlehistory/revert_button.html" %}{% endif %}
+        </td>
       </tr>
       {% endfor %}
     </table>
@@ -146,7 +172,9 @@
         <div class="history-block history-none">(none)</div>
       {% endif %}
     {% else %}
-      <h2>Body</h2>
+      <h2>Body
+        {% if body.revert_url %}{% with section=body %}{% include "admin/newsroom/articlehistory/revert_button.html" %}{% endwith %}{% endif %}
+      </h2>
       {% for row in body.rows %}
         {% if row.kind == "skipped" %}
           <div class="history-block skipped">{{ row.count }} unchanged paragraph{{ row.count|pluralize }}</div>
@@ -160,4 +188,14 @@
   </div>
   {% endif %}
 </div>
+<script>
+  // Ask before reverting: the message is on each revert form.
+  document.querySelectorAll("form.history-revert").forEach(function (form) {
+    form.addEventListener("submit", function (event) {
+      if (!window.confirm(form.dataset.confirm)) {
+        event.preventDefault();
+      }
+    });
+  });
+</script>
 {% endblock %}

@@ -817,6 +817,125 @@ class ArticleHistoryTest(TestCase):
         self.assertEqual(entry.fields_changed["title"], "Mine")
 
 
+class ArticleHistoryRevertTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.news = Category.objects.create(name="News", slug="news")
+        cls.opinion = Category.objects.create(name="Opinion", slug="opinion")
+        cls.editor = User.objects.create_user("editor", "editor@example.com", "x")
+        cls.editor.is_staff = True
+        cls.editor.save()
+        cls.editor.user_permissions.add(
+            Permission.objects.get(codename="change_article")
+        )
+        cls.reader = User.objects.create_user("reader", "reader@example.com", "x")
+        cls.reader.is_staff = True
+        cls.reader.save()
+        cls.reader.user_permissions.add(
+            Permission.objects.get(codename="view_articlehistory")
+        )
+
+    def setUp(self):
+        self.article = Article.objects.create(
+            title="First title", subtitle="First subtitle", category=self.news
+        )
+        self.article.title = "Second title"
+        self.article.category = self.opinion
+        self.article.save()
+        self.change = self.article.history.order_by("-created", "-pk").first()
+
+    def revert_url(self, field, entry=None):
+        entry = entry or self.change
+        return reverse("admin:newsroom_articlehistory_revert", args=[entry.pk, field])
+
+    def detail(self, entry=None):
+        entry = entry or self.change
+        return self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[entry.pk])
+        )
+
+    def test_revert_restores_value_as_a_normal_change(self):
+        self.client.force_login(self.editor)
+        version = Article.objects.get(pk=self.article.pk).version
+        response = self.client.post(self.revert_url("title"))
+        self.assertRedirects(
+            response,
+            reverse("admin:newsroom_articlehistory_changelist")
+            + f"?article__id__exact={self.article.pk}",
+            fetch_redirect_response=False,
+        )
+        article = Article.objects.get(pk=self.article.pk)
+        self.assertEqual(article.title, "First title")
+        self.assertEqual(article.category, self.opinion)  # untouched
+        self.assertGreater(article.version, version)
+        self.assertEqual(article.user, self.editor)
+        latest = article.history.order_by("-created", "-pk").first()
+        self.assertEqual(latest.fields_changed, {"title": "First title"})
+        self.assertEqual(latest.user, self.editor)
+
+    def test_revert_body(self):
+        self.article.body = "<p>New body</p>"
+        self.article.save()
+        change = self.article.history.order_by("-created", "-pk").first()
+        self.client.force_login(self.editor)
+        self.client.post(self.revert_url("body", change))
+        self.assertEqual(Article.objects.get(pk=self.article.pk).body, "")
+
+    def test_only_title_subtitle_and_body_can_be_reverted(self):
+        self.client.force_login(self.editor)
+        response = self.client.post(self.revert_url("category"))
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(Article.objects.get(pk=self.article.pk).category, self.opinion)
+        response = self.detail()
+        self.assertContains(response, self.revert_url("title"))
+        self.assertNotContains(response, self.revert_url("category"))
+
+    def test_field_not_changed_by_entry_cannot_be_reverted(self):
+        self.client.force_login(self.editor)
+        response = self.client.post(self.revert_url("subtitle"))
+        self.assertEqual(response.status_code, 404)
+
+    def test_starting_entry_has_no_revert(self):
+        first = self.article.history.order_by("created", "pk").first()
+        self.client.force_login(self.editor)
+        self.assertNotContains(self.detail(first), "/revert/")
+        response = self.client.post(self.revert_url("title", first))
+        self.assertEqual(response.status_code, 404)
+
+    def test_revert_needs_post(self):
+        self.client.force_login(self.editor)
+        response = self.client.get(self.revert_url("title"))
+        self.assertEqual(response.status_code, 405)
+        self.assertEqual(Article.objects.get(pk=self.article.pk).title, "Second title")
+
+    def test_revert_needs_change_article_permission(self):
+        self.client.force_login(self.reader)
+        self.assertNotContains(self.detail(), "/revert/")
+        response = self.client.post(self.revert_url("title"))
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(Article.objects.get(pk=self.article.pk).title, "Second title")
+
+    def test_warns_when_field_changed_since(self):
+        self.client.force_login(self.editor)
+        self.assertNotContains(self.detail(), "changed 1 time since")
+        self.article.title = "Third title"
+        self.article.save()
+        self.article.title = "Fourth title"
+        self.article.save()
+        response = self.detail()
+        self.assertContains(response, "It has been changed 2 times since")
+        self.assertContains(response, "undo those changes too")
+
+    def test_revert_when_already_that_value_adds_no_entry(self):
+        self.article.title = "First title"
+        self.article.save()
+        count = self.article.history.count()
+        self.client.force_login(self.editor)
+        response = self.client.post(self.revert_url("title"), follow=True)
+        self.assertContains(response, "Title already has that value.")
+        self.assertEqual(self.article.history.count(), count)
+
+
 class HistoryDiffTest(TestCase):
     def test_inline_diff_marks_words_and_escapes(self):
         from newsroom.history_diff import inline_diff
