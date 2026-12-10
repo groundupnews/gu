@@ -1,0 +1,163 @@
+{% extends "admin/change_form.html" %}
+
+{% block extrastyle %}{{ block.super }}
+<style>
+  .history { max-width: 1100px; font-size: 13px; line-height: 1.5; }
+  .history-summary {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4px 16px;
+    margin: 0 0 14px;
+  }
+  .history-summary dt { font-weight: bold; color: #666; }
+  .history-summary dd { margin: 0; }
+  .history-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+    padding: 8px 0;
+    margin-bottom: 20px;
+    border-top: 1px solid #ddd;
+    border-bottom: 1px solid #ddd;
+  }
+  .history-nav .disabled { color: #aaa; }
+  .history-box {
+    margin-bottom: 20px;
+    border: 1px solid #ddd;
+    border-radius: 4px;
+    overflow: hidden;
+  }
+  .history-box > h2 {
+    margin: 0;
+    padding: 7px 12px;
+    font-size: 13px;
+    font-weight: bold;
+    background: #f4f4f4;
+    border-bottom: 1px solid #ddd;
+  }
+  .history-box > h2 .note { font-weight: normal; color: #888; }
+  .history-fields { width: 100%; border-collapse: collapse; }
+  .history-fields th, .history-fields td {
+    padding: 8px 12px;
+    vertical-align: top;
+    text-align: left;
+    border-bottom: 1px solid #eee;
+  }
+  .history-fields tr:last-child th, .history-fields tr:last-child td { border-bottom: none; }
+  .history-fields th { width: 9em; font-weight: bold; color: #555; white-space: nowrap; }
+  .history-arrow { color: #999; margin: 0 8px; }
+  .history-source {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .history-block { padding: 8px 12px; }
+  .history-block + .history-block { border-top: 1px solid #eee; }
+  .history-block.same { color: #777; }
+  .history-block.changed { background: #fffbea; box-shadow: inset 3px 0 0 #e0a800; }
+  .history-block.skipped {
+    padding: 3px 12px;
+    font-style: italic;
+    color: #888;
+    background: #f7f7f7;
+  }
+  .history-initial { max-height: 32em; overflow-y: auto; padding: 8px 12px; }
+  .history del, .history .before {
+    background: #fdd;
+    color: #900;
+    text-decoration: line-through;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+  .history ins, .history .after {
+    background: #d5f5d5;
+    color: #050;
+    text-decoration: none;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+  .history del + ins { margin-left: 3px; }
+  .history-none { font-style: italic; color: #999; }
+</style>
+{% endblock %}
+
+{# Neither applies to a read-only log entry. #}
+{% block object-tools %}{% endblock %}
+{% block page-tools %}{% endblock %}
+
+{% block content_title %}<h1>Change {{ position }} of {{ total }}: {{ entry.article.title|striptags }}</h1>{% endblock %}
+
+{% block content %}
+<div id="content-main" class="history">
+  <dl class="history-summary">
+    <dt>Article</dt>
+    <dd>
+      {{ entry.article.pk }} {{ entry.article.title|striptags }}
+      (<a href="{{ entry.article.get_absolute_url }}">view</a>,
+      <a href="{{ edit_url }}">edit</a>)
+    </dd>
+    <dt>Changed by</dt>
+    <dd>{% if entry.user %}{{ entry.user }}{% else %}<span class="history-none">unknown</span>{% endif %}</dd>
+    <dt>When</dt>
+    <dd>{{ entry.created|date:"j F Y, H:i:s" }}</dd>
+  </dl>
+
+  <div class="history-nav">
+    {% if previous_url %}<a href="{{ previous_url }}">&larr; Previous change</a>{% else %}<span class="disabled">&larr; Previous change</span>{% endif %}
+    {% if next_url %}<a href="{{ next_url }}">Next change &rarr;</a>{% else %}<span class="disabled">Next change &rarr;</span>{% endif %}
+    <a href="{{ all_url }}">All changes to this article</a>
+  </div>
+
+  {% if fields %}
+  <div class="history-box">
+    <h2>
+      {% if position == 1 %}Starting values{% else %}Fields changed{% endif %}
+    </h2>
+    <table class="history-fields">
+      {% for section in fields %}
+      <tr>
+        <th>{{ section.label }}</th>
+        <td>
+          {% if section.kind == "initial" %}
+            {% if section.value %}{{ section.value }}{% else %}<span class="history-none">(none)</span>{% endif %}
+          {% elif section.kind == "inline" %}
+            {{ section.html }}
+          {% else %}
+            {% if section.before %}<span class="before">{{ section.before }}</span>{% else %}<span class="history-none">(none)</span>{% endif %}
+            <span class="history-arrow">&rarr;</span>
+            {% if section.after %}<span class="after">{{ section.after }}</span>{% else %}<span class="history-none">(none)</span>{% endif %}
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  {% endif %}
+
+  {% if body %}
+  <div class="history-box">
+    {% if body.kind == "initial" %}
+      <h2>Body <span class="note">(starting value)</span></h2>
+      {% if body.value %}
+        <div class="history-initial history-source">{{ body.value }}</div>
+      {% else %}
+        <div class="history-block history-none">(none)</div>
+      {% endif %}
+    {% else %}
+      <h2>Body</h2>
+      {% for row in body.rows %}
+        {% if row.kind == "skipped" %}
+          <div class="history-block skipped">{{ row.count }} unchanged paragraph{{ row.count|pluralize }}</div>
+        {% else %}
+          <div class="history-block history-source {{ row.kind }}">{{ row.html }}</div>
+        {% endif %}
+      {% empty %}
+        <div class="history-block history-none">(none)</div>
+      {% endfor %}
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

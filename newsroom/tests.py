@@ -12,6 +12,7 @@ from letters.models import Letter
 from newsroom import utils
 from newsroom.models import (
     Article,
+    ArticleHistory,
     Category,
     Topic,
     Author,
@@ -540,6 +541,319 @@ class ArticleTest(TestCase):
         res = notifycorrections.process(1)
         self.assertEqual(res["failures"], 0)
         self.assertEqual(res["successes"], 0)
+
+
+class ArticleHistoryTest(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.news = Category.objects.create(name="News", slug="news")
+        cls.opinion = Category.objects.create(name="Opinion", slug="opinion")
+        cls.topic = Topic.objects.create(name="Health", slug="health")
+        cls.editor = User.objects.create_user("editor", "editor@example.com", "x")
+        cls.editor.is_staff = True
+        cls.editor.save()
+        cls.editor.user_permissions.add(
+            Permission.objects.get(codename="change_article"),
+            Permission.objects.get(codename="add_article"),
+        )
+
+    def entries(self, article):
+        return list(article.history.order_by("created", "pk"))
+
+    def test_first_save_records_every_tracked_field(self):
+        article = Article(title="Hello", body="<p>Text</p>", category=self.news)
+        article.history_user = self.editor
+        article.save()
+        [entry] = self.entries(article)
+        self.assertEqual(entry.user, self.editor)
+        self.assertEqual(
+            set(entry.fields_changed), set(ArticleHistory.TRACKED_FIELDS)
+        )
+        self.assertEqual(entry.fields_changed["title"], "Hello")
+        self.assertEqual(
+            entry.fields_changed["category"], {"id": self.news.pk, "name": "News"}
+        )
+        self.assertIsNone(entry.fields_changed["region"])
+        self.assertIsNone(entry.fields_changed["published"])
+
+    def test_save_without_tracked_changes_adds_nothing(self):
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.save()
+        article.editor_feedback = "Needs work"
+        article.save()
+        self.assertEqual(len(self.entries(article)), 1)
+
+    def test_change_records_only_new_values_of_changed_fields(self):
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.title = "Goodbye"
+        article.category = self.opinion
+        article.main_topic = self.topic
+        article.stickiness = 2
+        article.save()
+        article.publish_now()
+        first, second, third = self.entries(article)
+        self.assertEqual(
+            second.fields_changed,
+            {
+                "title": "Goodbye",
+                "category": {"id": self.opinion.pk, "name": "Opinion"},
+                "main_topic": {"id": self.topic.pk, "name": "Health"},
+                "stickiness": 2,
+            },
+        )
+        self.assertIsNone(second.user)
+        self.assertEqual(list(third.fields_changed), ["published"])
+        self.assertEqual(
+            third.fields_changed["published"],
+            ArticleHistory.format_published(article.published),
+        )
+        self.assertEqual(second.previous_value("title"), (True, "Hello"))
+        self.assertEqual(third.previous_value("published"), (True, None))
+        self.assertEqual(first.previous_value("title"), (False, None))
+
+    def test_same_publish_time_in_another_time_zone_is_not_a_change(self):
+        # The edit form gives the publish time in local time (SAST); the
+        # database gives it back in UTC.
+        import zoneinfo
+
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.publish_now()
+        article = Article.objects.get(pk=article.pk)
+        count = len(self.entries(article))
+        article.published = article.published.astimezone(
+            zoneinfo.ZoneInfo("Africa/Johannesburg")
+        )
+        article.save()
+        self.assertEqual(len(self.entries(article)), count)
+
+    def test_publish_time_change_is_recorded_in_utc(self):
+        import zoneinfo
+
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.published = datetime.datetime(
+            2026, 12, 10, 10, 0, tzinfo=zoneinfo.ZoneInfo("Africa/Johannesburg")
+        )
+        article.save()
+        self.assertEqual(
+            self.entries(article)[-1].fields_changed,
+            {"published": "2026-12-10T08:00:00+00:00"},
+        )
+
+    def test_seconds_dropped_by_edit_form_are_not_a_change(self):
+        article = Article.objects.create(title="Hello", category=self.news)
+        article.publish_now()
+        count = len(self.entries(article))
+        article.published = article.published.replace(second=0, microsecond=0)
+        article.save()
+        self.assertEqual(len(self.entries(article)), count)
+
+    def test_byline_change_is_recorded(self):
+        article = Article.objects.create(title="Hello", category=self.news)
+        author = Author.objects.create(
+            first_names="Joe", last_name="Bloggs", email="joe@example.com"
+        )
+        article.author_01 = author
+        article.save()
+        entry = self.entries(article)[-1]
+        self.assertEqual(list(entry.fields_changed), ["cached_byline"])
+        self.assertIn("Joe Bloggs", entry.fields_changed["cached_byline"])
+
+    def test_article_without_history_gets_baseline_entry(self):
+        article = Article.objects.create(title="Old title", category=self.news)
+        ArticleHistory.objects.all().delete()  # as if from before history
+        article.title = "New title"
+        article.history_user = self.editor
+        article.save()
+        baseline, change = self.entries(article)
+        self.assertIsNone(baseline.user)
+        self.assertEqual(
+            set(baseline.fields_changed), set(ArticleHistory.TRACKED_FIELDS)
+        )
+        self.assertEqual(baseline.fields_changed["title"], "Old title")
+        self.assertEqual(change.user, self.editor)
+        self.assertEqual(change.fields_changed, {"title": "New title"})
+
+    def test_make_top_story_records_no_user_for_other_articles(self):
+        other = Article.objects.create(
+            title="Other", category=self.news, stickiness=1
+        )
+        other.user = self.editor
+        other.save()
+        article = Article.objects.create(title="Top", category=self.news)
+        article.history_user = self.editor
+        article.make_top_story()
+        other_change = self.entries(other)[-1]
+        self.assertEqual(other_change.fields_changed, {"stickiness": 0})
+        self.assertIsNone(other_change.user)
+        self.assertEqual(self.entries(article)[-1].user, self.editor)
+
+    def test_new_article_view_credits_user(self):
+        Category.objects.get_or_create(
+            pk=4, defaults={"name": "Default", "slug": "default"}
+        )
+        self.client.force_login(self.editor)
+        response = self.client.post(
+            reverse("newsroom:article.add"),
+            {"title": "Brand new", "slug": "brand-new"},
+        )
+        self.assertEqual(response.status_code, 302)
+        article = Article.objects.get(title="Brand new")
+        [entry] = self.entries(article)
+        self.assertEqual(entry.user, self.editor)
+
+    def test_edit_view_credits_user(self):
+        other = User.objects.create_user("other", "other@example.com", "x")
+        article = Article.objects.create(
+            title="Before", category=self.news, slug="before"
+        )
+        article.user = other
+        article.save()
+        self.client.force_login(self.editor)
+        response = self.client.post(
+            article.get_absolute_url(),
+            {
+                "title": "After",
+                "category": self.news.pk,
+                "slug": article.slug,
+                "version": article.version,
+                "byline_style": article.byline_style,
+                "summary_image_size": article.summary_image_size,
+                "secret_link_view": article.secret_link_view,
+                "stickiness": 0,
+                "copyright": article.copyright,
+                "btn_publish_now": "n",
+                "btn_unsticky": "n",
+                "btn_top_story": "n",
+                "btn_secret_link": "n",
+                "btn_full_width": "n",
+                "btn_half_width": "n",
+                "republishers-TOTAL_FORMS": "0",
+                "republishers-INITIAL_FORMS": "0",
+                "corrections-TOTAL_FORMS": "0",
+                "corrections-INITIAL_FORMS": "0",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        change = self.entries(article)[-1]
+        self.assertEqual(change.fields_changed, {"title": "After"})
+        self.assertEqual(change.user, self.editor)
+
+    def test_edit_page_links_to_history(self):
+        article = Article.objects.create(
+            title="Linked", category=self.news, slug="linked"
+        )
+        self.client.force_login(self.editor)
+        response = self.client.get(article.get_absolute_url() + "?edit=y")
+        self.assertContains(
+            response,
+            reverse("admin:newsroom_articlehistory_changelist")
+            + f"?article__id__exact={article.pk}",
+        )
+
+    def test_admin_list_filters_by_article_and_detail_shows_changes(self):
+        article = Article.objects.create(title="Mine", category=self.news)
+        article.title = "Mine <b>changed</b>"
+        article.save()
+        other = Article.objects.create(title="Someone else's", category=self.news)
+        self.client.force_login(self.editor)
+        url = reverse("admin:newsroom_articlehistory_changelist")
+        response = self.client.get(url + f"?article__id__exact={article.pk}")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, f"{article.pk} Mine")
+        self.assertNotContains(response, f"{other.pk} Someone")
+        change = self.entries(article)[-1]
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[change.pk])
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Change 2 of 2")
+        self.assertContains(response, "&larr; Previous change</a>")
+        self.assertContains(
+            response, "<ins> &lt;b&gt;changed&lt;/b&gt;</ins>", html=False
+        )
+        self.assertNotContains(response, "<b>changed</b>")
+
+    def test_admin_detail_shows_body_diff_and_values(self):
+        paras = [f"<p>Paragraph {n}.</p>" for n in range(1, 9)]
+        article = Article.objects.create(
+            title="Body", category=self.news, body="\n".join(paras)
+        )
+        paras[4] = "<p>Paragraph five, rewritten.</p>"
+        article.body = "\n".join(paras)
+        article.category = self.opinion
+        article.save()
+        self.client.force_login(self.editor)
+        first, change = self.entries(article)
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[change.pk])
+        )
+        content = response.content.decode()
+        # The second save also adds the tracking pixel to paragraph 5.
+        self.assertIn(
+            "<del>5.</del><ins>five, rewritten.[tracking pixel]</ins>", content
+        )
+        self.assertIn("unchanged paragraphs", content)
+        self.assertNotIn("Paragraph 1.", content)  # collapsed
+        self.assertIn("Paragraph 4.", content)  # context
+        self.assertIn('<span class="before">News</span>', content)
+        self.assertIn('<span class="after">Opinion</span>', content)
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_change", args=[first.pk])
+        )
+        self.assertContains(response, "(starting value)")
+        self.assertContains(response, "Next change &rarr;</a>", html=False)
+
+    def test_admin_history_is_read_only(self):
+        article = Article.objects.create(title="Mine", category=self.news)
+        self.client.force_login(self.editor)
+        response = self.client.get(
+            reverse("admin:newsroom_articlehistory_add")
+        )
+        self.assertEqual(response.status_code, 403)
+        entry = self.entries(article)[0]
+        url = reverse("admin:newsroom_articlehistory_change", args=[entry.pk])
+        self.client.post(url, {"fields_changed": "{}"})
+        entry.refresh_from_db()
+        self.assertEqual(entry.fields_changed["title"], "Mine")
+
+
+class HistoryDiffTest(TestCase):
+    def test_inline_diff_marks_words_and_escapes(self):
+        from newsroom.history_diff import inline_diff
+
+        self.assertEqual(
+            inline_diff("The <b>cat</b> sat", "The <b>dog</b> sat"),
+            "The &lt;b&gt;<del>cat</del><ins>dog</ins>&lt;/b&gt; sat",
+        )
+
+    def test_inline_diff_joins_changes_split_by_spaces(self):
+        from newsroom.history_diff import inline_diff
+
+        self.assertEqual(
+            inline_diff("date is the end of the year.", "date is February 2027."),
+            "date is <del>the end of the year.</del><ins>February 2027.</ins>",
+        )
+
+    def test_block_diff_collapses_unchanged_paragraphs(self):
+        from newsroom.history_diff import block_diff
+
+        old = "".join(f"<p>{n}</p>" for n in range(10))
+        new = old.replace("<p>5</p>", "<p>five</p>")
+        kinds = [row["kind"] for row in block_diff(old, new)]
+        self.assertEqual(
+            kinds, ["skipped", "same", "changed", "same", "skipped"]
+        )
+        rows = block_diff(old, new)
+        self.assertEqual(rows[0]["count"], 4)
+        self.assertEqual(rows[-1]["count"], 3)
+
+    def test_publish_time_shown_in_local_time(self):
+        from newsroom.history_diff import format_value
+
+        self.assertEqual(
+            format_value("published", "2026-12-10T08:00:00+00:00"),
+            "10 December 2026, 10:00",
+        )
 
 
 class ArticleDetailTest(TestCase):

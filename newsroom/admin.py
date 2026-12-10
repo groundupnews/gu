@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Count, Sum
 from django.db.models import F
-from django.utils.html import mark_safe
+from django.utils.html import format_html, mark_safe
 from django.urls import reverse
 
 from filebrowser.settings import ADMIN_VERSIONS, VERSIONS
@@ -19,7 +19,7 @@ from republisher.admin import RepublisherInline
 from socialmedia.admin import TweetInline
 from socialmedia.common import SCHEDULE_RESULTS
 
-from . import models, utils
+from . import history_diff, models, utils
 from .forms import VideoRolesField
 
 # Used to select sizes of images
@@ -286,6 +286,7 @@ class ArticleAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         obj.user = request.user
+        obj.history_user = request.user
         obj.save()
         clash_msg = utils.slug_clash_message(obj)
         if clash_msg:
@@ -345,7 +346,93 @@ class TopicAdmin(admin.ModelAdmin):
     total.admin_order_field = "total"
 
 
+class ArticleHistoryAdmin(admin.ModelAdmin):
+    """Read-only log of changes to articles. Anyone who may edit articles
+    may view it. The detail page shows a diff of each changed field.
+    """
+
+    list_display = ("created", "article_link", "user", "changed_fields")
+    list_select_related = ("article", "user")
+    search_fields = ["article__title"]
+    date_hierarchy = "created"
+    change_form_template = "admin/newsroom/articlehistory/change_form.html"
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.has_perm(
+            "newsroom.change_article"
+        ) or super().has_view_permission(request, obj)
+
+    def has_module_permission(self, request):
+        return self.has_view_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Article", ordering="article")
+    def article_link(self, obj):
+        return format_html(
+            '<a href="{}">{}</a>',
+            obj.article.get_absolute_url(),
+            str(obj.article),
+        )
+
+    @admin.display(description="Fields changed")
+    def changed_fields(self, obj):
+        return ", ".join(
+            history_diff.label(name)
+            for name in models.ArticleHistory.TRACKED_FIELDS
+            if name in obj.fields_changed
+        )
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        entry = self.get_object(request, object_id)
+        extra_context = extra_context or {}
+        if entry is not None:
+            extra_context.update(self.history_context(entry))
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    def history_context(self, entry):
+        sections = []
+        for name in models.ArticleHistory.TRACKED_FIELDS:
+            if name not in entry.fields_changed:
+                continue
+            found, previous = entry.previous_value(name)
+            sections.append(
+                history_diff.field_section(
+                    name, found, previous, entry.fields_changed[name]
+                )
+            )
+        ids = list(
+            models.ArticleHistory.objects.filter(article_id=entry.article_id)
+            .order_by("created", "pk")
+            .values_list("pk", flat=True)
+        )
+        position = ids.index(entry.pk)
+
+        def entry_url(pk):
+            return reverse("admin:newsroom_articlehistory_change", args=[pk])
+
+        return {
+            "entry": entry,
+            "fields": [s for s in sections if s["field"] != "body"],
+            "body": next((s for s in sections if s["field"] == "body"), None),
+            "position": position + 1,
+            "total": len(ids),
+            "previous_url": entry_url(ids[position - 1]) if position > 0 else None,
+            "next_url": (
+                entry_url(ids[position + 1]) if position < len(ids) - 1 else None
+            ),
+            "all_url": reverse("admin:newsroom_articlehistory_changelist")
+            + f"?article__id__exact={entry.article_id}",
+            "edit_url": entry.article.get_absolute_url() + "?edit=y",
+        }
+
+
 admin.site.register(models.Article, ArticleAdmin)
+admin.site.register(models.ArticleHistory, ArticleHistoryAdmin)
 admin.site.register(models.UserEdit)
 admin.site.register(models.Category, CategoryAdmin)
 admin.site.register(models.Region, RegionAdmin)

@@ -872,6 +872,7 @@ def article_post(request, slug):
                     },
                 },
             )
+        article.history_user = request.user
         article = form.save()
         article.user = request.user
         article.save(force_update=True)
@@ -1142,6 +1143,7 @@ def article_new(request):
         form = ArticleNewForm(request.POST)
         if request.user.has_perm("newsroom.add_article"):
             if form.is_valid():
+                form.instance.history_user = request.user
                 article = form.save()
                 clash_msg = utils.slug_clash_message(article)
                 if clash_msg:

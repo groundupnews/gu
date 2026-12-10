@@ -854,6 +854,79 @@ class Article(models.Model):
         except:  # This should never crash save
             return html
 
+    # The user to credit in the article's history (ArticleHistory) for
+    # the next saves of this object. Set by views from request.user; not
+    # stored in the database. If unset, history entries have no user.
+    history_user = None
+
+    def history_values(self):
+        """The current values of the fields ArticleHistory tracks, as JSON."""
+        values = {
+            name: getattr(self, name) for name in ArticleHistory.TEXT_FIELDS
+        }
+        values["published"] = ArticleHistory.format_published(self.published)
+        for name in ArticleHistory.FK_FIELDS:
+            obj = getattr(self, name)
+            values[name] = {"id": obj.pk, "name": obj.name} if obj else None
+        values["stickiness"] = self.stickiness
+        return values
+
+    def _stored_history_values(self):
+        """The tracked fields' values as stored in the database, in the same
+        form as history_values(), or None if the article isn't stored yet.
+        """
+        if self.pk is None:
+            return None
+        fk_columns = []
+        for name in ArticleHistory.FK_FIELDS:
+            fk_columns += [name + "_id", name + "__name"]
+        row = (
+            Article.objects.filter(pk=self.pk)
+            .values(
+                *ArticleHistory.TEXT_FIELDS, "published", "stickiness", *fk_columns
+            )
+            .first()
+        )
+        if row is None:
+            return None
+        values = {name: row[name] for name in ArticleHistory.TEXT_FIELDS}
+        values["published"] = ArticleHistory.format_published(row["published"])
+        for name in ArticleHistory.FK_FIELDS:
+            pk = row[name + "_id"]
+            values[name] = (
+                {"id": pk, "name": row[name + "__name"]} if pk is not None else None
+            )
+        values["stickiness"] = row["stickiness"]
+        return values
+
+    def _record_history(self, old_values):
+        """Add ArticleHistory entries for this save. old_values is what
+        _stored_history_values() returned before the save.
+        """
+        new_values = self.history_values()
+        if old_values is None:
+            changed = new_values
+        else:
+            changed = {
+                name: value
+                for name, value in new_values.items()
+                if value != old_values[name]
+            }
+            if not changed:
+                return
+            # An article from before history was kept: record what it was
+            # first, so the values this save replaces aren't lost.
+            if not ArticleHistory.objects.filter(article=self).exists():
+                ArticleHistory.objects.create(
+                    article=self, user=None, fields_changed=old_values
+                )
+        user = self.history_user
+        if user is not None and not user.is_authenticated:
+            user = None
+        ArticleHistory.objects.create(
+            article=self, user=user, fields_changed=changed
+        )
+
     # Set by make_slug_from_title when -2, -3, ... had to be added: the
     # article that already has the plain slug. Not stored in the database.
     slug_clash = None
@@ -968,7 +1041,9 @@ class Article(models.Model):
         except:
             pass
 
+        old_history_values = self._stored_history_values()
         super(Article, self).save(*args, **kwargs)
+        self._record_history(old_history_values)
         if self.main_topic and self.main_topic not in self.topics.all():
             self.topics.add(self.main_topic)
             super(Article, self).save(force_update=True)
@@ -1017,6 +1092,64 @@ class Article(models.Model):
             "-stickiness",
             "-published",
         ]
+
+
+class ArticleHistory(models.Model):
+    """A log of changes to an article's important fields.
+
+    fields_changed holds the new values of the tracked fields that a save
+    changed. The first entry for an article holds all of them, so the
+    entries, read in order, give every value each field has had. For an
+    article created before history was kept, that first entry has no user:
+    it records the values the article had when it was first changed.
+    """
+
+    TEXT_FIELDS = ("title", "subtitle", "body", "cached_byline")
+    FK_FIELDS = ("category", "region", "main_topic")
+    TRACKED_FIELDS = TEXT_FIELDS + ("published",) + FK_FIELDS + ("stickiness",)
+
+    article = models.ForeignKey(
+        Article, on_delete=models.CASCADE, related_name="history"
+    )
+    user = models.ForeignKey(
+        User, blank=True, null=True, on_delete=models.SET_NULL
+    )
+    fields_changed = models.JSONField(default=dict)
+    created = models.DateTimeField(auto_now_add=True, editable=False)
+    modified = models.DateTimeField(auto_now=True, editable=False)
+
+    class Meta:
+        ordering = ["-created", "-pk"]
+        verbose_name_plural = "article histories"
+
+    @staticmethod
+    def format_published(published):
+        """The publish time as recorded: UTC, to the minute. The database
+        returns UTC but the edit form gives local time, and the form's
+        picker drops seconds, so anything finer would log changes that
+        aren't real.
+        """
+        if published is None:
+            return None
+        published = published.astimezone(datetime.timezone.utc)
+        return published.replace(second=0, microsecond=0).isoformat()
+
+    def previous_value(self, field):
+        """The value field had before this entry, from the latest earlier
+        entry for the article that recorded it. Returns (found, value).
+        """
+        earlier = ArticleHistory.objects.filter(article_id=self.article_id).filter(
+            models.Q(created__lt=self.created)
+            | models.Q(created=self.created, pk__lt=self.pk)
+        )
+        for entry in earlier.order_by("-created", "-pk"):
+            if field in entry.fields_changed:
+                return True, entry.fields_changed[field]
+        return False, None
+
+    def __str__(self):
+        created = timezone.localtime(self.created)
+        return f"{self.article_id} {created:%Y-%m-%d %H:%M} {self.user or ''}"
 
 
 class UserEdit(models.Model):
