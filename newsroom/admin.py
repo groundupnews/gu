@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Count, Sum
 from django.db.models import F
-from django.utils.html import mark_safe
+from django.utils.html import format_html, mark_safe
 from django.urls import reverse
 
 from filebrowser.settings import ADMIN_VERSIONS, VERSIONS
@@ -286,6 +286,7 @@ class ArticleAdmin(admin.ModelAdmin):
 
     def save_model(self, request, obj, form, change):
         obj.user = request.user
+        obj.history_user = request.user
         obj.save()
         clash_msg = utils.slug_clash_message(obj)
         if clash_msg:
@@ -345,7 +346,82 @@ class TopicAdmin(admin.ModelAdmin):
     total.admin_order_field = "total"
 
 
+class ArticleHistoryAdmin(admin.ModelAdmin):
+    """Read-only log of changes to articles. Anyone who may edit articles
+    may view it.
+    """
+
+    list_display = ("created", "article_link", "user", "changed_fields")
+    list_select_related = ("article", "user")
+    search_fields = ["article__title"]
+    date_hierarchy = "created"
+    fields = ("article_link", "user", "created", "changes")
+    readonly_fields = fields
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.has_perm(
+            "newsroom.change_article"
+        ) or super().has_view_permission(request, obj)
+
+    def has_module_permission(self, request):
+        return self.has_view_permission(request)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Article", ordering="article")
+    def article_link(self, obj):
+        return format_html(
+            '<a href="{}">{}</a>',
+            obj.article.get_absolute_url(),
+            str(obj.article),
+        )
+
+    @admin.display(description="Fields changed")
+    def changed_fields(self, obj):
+        return ", ".join(
+            name
+            for name in models.ArticleHistory.TRACKED_FIELDS
+            if name in obj.fields_changed
+        )
+
+    @staticmethod
+    def _show(value):
+        if isinstance(value, dict):
+            value = value.get("name")
+        if value is None:
+            return mark_safe("<em>(none)</em>")
+        return format_html(
+            '<pre style="white-space: pre-wrap; margin: 0">{}</pre>', value
+        )
+
+    @admin.display(description="Changes")
+    def changes(self, obj):
+        rows = []
+        for name in models.ArticleHistory.TRACKED_FIELDS:
+            if name not in obj.fields_changed:
+                continue
+            found, previous = obj.previous_value(name)
+            rows.append(
+                format_html(
+                    "<tr><th>{}</th><td>{}</td><td>{}</td></tr>",
+                    name,
+                    self._show(previous) if found else mark_safe("<em>-</em>"),
+                    self._show(obj.fields_changed[name]),
+                )
+            )
+        return format_html(
+            "<table><tr><th>Field</th><th>Before</th><th>After</th></tr>"
+            "{}</table>",
+            mark_safe("".join(rows)),
+        )
+
+
 admin.site.register(models.Article, ArticleAdmin)
+admin.site.register(models.ArticleHistory, ArticleHistoryAdmin)
 admin.site.register(models.UserEdit)
 admin.site.register(models.Category, CategoryAdmin)
 admin.site.register(models.Region, RegionAdmin)

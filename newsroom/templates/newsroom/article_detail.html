@@ -114,6 +114,9 @@
     </div>
     <div id="article__statistics">
     </div>
+    <div id="article__history">
+        <a href="{% url 'admin:newsroom_articlehistory_changelist' %}?article__id__exact={{article.pk}}">History</a>
+    </div>
 </div>
 {% endif %}
 {% endblock %}
