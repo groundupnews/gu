@@ -1750,12 +1750,40 @@ class Video(models.Model):
         video_id = extract_youtube_id(self.youtube_id)
         if video_id:
             self.youtube_id = video_id
+        # If a published video's slug changes, the old URL must keep working
+        old_url = None
+        if self.pk:
+            old = Video.objects.filter(pk=self.pk).values("slug", "published").first()
+            if (
+                old
+                and old["slug"] != self.slug
+                and old["published"] is not None
+                and old["published"] <= timezone.now()
+            ):
+                old_url = reverse("newsroom:video.detail", args=[old["slug"]])
         super().save(*args, **kwargs)
+        if old_url:
+            self.redirect_from(old_url)
         # Only one video can be pinned to the home page at a time
         if self.pin_to_home:
             Video.objects.filter(pin_to_home=True).exclude(pk=self.pk).update(
                 pin_to_home=False
             )
+
+    def redirect_from(self, old_url):
+        """Send readers of old_url (served by RedirectFallbackMiddleware)
+        to this video's current URL."""
+        from django.contrib.redirects.models import Redirect
+
+        site = Site.objects.get_current()
+        new_url = self.get_absolute_url()
+        # Earlier slugs go straight to the new URL rather than hopping twice
+        Redirect.objects.filter(site=site, new_path=old_url).update(new_path=new_url)
+        # Going back to an earlier slug would otherwise redirect to itself
+        Redirect.objects.filter(site=site, old_path=new_url).delete()
+        Redirect.objects.update_or_create(
+            site=site, old_path=old_url, defaults={"new_path": new_url}
+        )
 
     @staticmethod
     def autocomplete_search_fields():
