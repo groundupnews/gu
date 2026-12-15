@@ -310,8 +310,8 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
     }
     .vf-cap.has-more {
-        -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
-        mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+        -webkit-mask-image: linear-gradient(#000 calc(100% - 32px), transparent);
+        mask-image: linear-gradient(#000 calc(100% - 32px), transparent);
     }
     .vf-num {
         font-size: 15px;
@@ -444,7 +444,8 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
     }
     .vf.is-full .vf-body {
         grid-template-columns: minmax(0, 1fr);
-        grid-template-areas: "stage" "scale";
+        grid-template-rows: minmax(0, 1fr) auto auto;
+        grid-template-areas: "stage" "scale" "cap";
     }
     .vf.is-full .vf-stage {
         margin: 12px 12px 0;
@@ -478,21 +479,13 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
     }
     .vf.is-full .vf-cap {
         display: none;
-        -webkit-mask-image: none;
-        mask-image: none;
     }
     .vf.is-full.show-cap .vf-cap {
         display: block;
-        position: absolute;
-        left: 50%;
-        bottom: 64px;
-        transform: translateX(-50%);
+        justify-self: center;
         width: min(720px, calc(100% - 48px));
-        max-height: 42%;
-        padding: 16px 20px;
-        background: rgba(0, 0, 0, 0.82);
-        border-radius: 12px;
-        z-index: 5;
+        max-height: 22vh;
+        padding-bottom: 16px;
     }
     .vf.is-full .vf-num {
         display: none;
@@ -517,11 +510,23 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         background: #fff;
         color: #000;
     }
+    @media (min-width: 1100px) {
+        .vf.is-full .vf-text .vf-credit {
+            display: none;
+        }
+    }
 
     @media (max-width: 1099px) {
         .vf {
             --arrow: 0px;
+            --stage-h: min(42svh, 110vw);
             padding: 14px 16px 6px;
+        }
+        /* The head scrolls away; photo, scale and caption fit one screen below it */
+        .vf.is-live:not(.is-full) {
+            height: auto;
+            min-height: 0;
+            display: block;
         }
         .vf-head {
             margin-bottom: 12px;
@@ -544,7 +549,7 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         }
         .vf.is-live .vf-stage {
             flex: none;
-            height: min(50svh, 120vw);
+            height: var(--stage-h);
         }
         .vf.is-live .vf-btn {
             width: 44px;
@@ -567,16 +572,18 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
             height: 22px;
         }
         .vf.is-live .vf-cap {
-            flex: 1;
-            min-height: 0;
+            order: 2;
+            flex: none;
             align-self: stretch;
-            margin-top: 6px;
+            max-height: calc(100svh - var(--stage-h) - 48px - 24px);
             max-width: 68ch;
+            padding-bottom: 8px;
         }
         .vf-num {
             display: none;
         }
         .vf.is-live .vf-scale {
+            order: 1;
             flex: none;
             height: 48px;
             gap: 12px;
@@ -599,11 +606,32 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
             display: none;
         }
         .vf.is-full.show-cap .vf-cap {
-            bottom: 60px;
+            align-self: center;
             width: calc(100% - 32px);
-            max-height: 50%;
-            margin: 0;
-            flex: none;
+            max-height: 30svh;
+        }
+    }
+    /* Phones and tablets on their side: caption beside the photo */
+    @media (max-width: 1099px) and (orientation: landscape) {
+        .vf.is-live .vf-body {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            grid-template-rows: minmax(0, 1fr) auto;
+            grid-template-areas: "stage cap" "scale cap";
+        }
+        .vf.is-live:not(.is-full) .vf-body {
+            height: 100svh;
+        }
+        .vf.is-live .vf-stage {
+            height: auto;
+        }
+        .vf.is-live .vf-cap,
+        .vf.is-full.show-cap .vf-cap {
+            width: min(320px, 38vw);
+            max-height: 100%;
+            align-self: center;
+            margin-left: 20px;
+            padding: 8px 8px 8px 0;
         }
     }
     @media (max-width: 600px) {
@@ -941,10 +969,8 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         document.documentElement.classList.toggle('vf-locked', on);
         full.setAttribute('aria-pressed', on);
         full.setAttribute('aria-label', on ? 'Close viewfinder' : 'Open viewfinder');
-        if (!on) {
-            root.classList.remove('show-cap');
-            capToggle.setAttribute('aria-pressed', 'false');
-        }
+        root.classList.toggle('show-cap', on);
+        capToggle.setAttribute('aria-pressed', on);
         if (on && root.requestFullscreen && !document.fullscreenElement) {
             root.requestFullscreen().catch(function () {});
         } else if (!on && document.fullscreenElement) {
