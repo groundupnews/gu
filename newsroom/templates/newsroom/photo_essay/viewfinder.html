@@ -1,0 +1,980 @@
+{% extends "newsroom/article_detail.html" %}
+{% load photo_essay %}
+
+{% comment %}
+Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
+{% endcomment %}
+
+{% block css-override %}
+{{ block.super }}
+{% if not can_edit %}
+<style>
+    .pe-after {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 48px 16px 24px;
+    }
+    .pe-after #support_gu {
+        margin: 0 0 32px;
+    }
+    .pe-credits {
+        font-size: 15px;
+        line-height: 1.6;
+        color: #4d4d4d;
+        margin: 0 0 32px;
+        padding-bottom: 24px;
+        border-bottom: 2px solid #D6D6DA;
+    }
+    .pe-credits strong {
+        color: #151F22;
+    }
+    .pe-extras {
+        height: 0;
+        overflow: hidden;
+    }
+
+    .vf {
+        --ink: #151F22;
+        --ink-2: #23343A;
+        --cyan: #00B1F0;
+        --text: rgba(255, 255, 255, 0.86);
+        --muted: rgba(255, 255, 255, 0.6);
+        --arrow: 72px;
+        background: var(--ink);
+        color: #fff;
+        font-family: Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif;
+        padding: 22px 28px 16px;
+    }
+    .vf a {
+        color: #fff;
+        text-decoration: underline;
+        text-decoration-color: var(--cyan);
+        text-decoration-thickness: 2px;
+        text-underline-offset: 3px;
+    }
+    .vf a:hover {
+        color: var(--cyan);
+    }
+    .vf :focus-visible {
+        outline: 2px solid var(--cyan);
+        outline-offset: 3px;
+    }
+
+    .vf-head {
+        margin-bottom: 18px;
+    }
+    .vf-title {
+        font-size: clamp(24px, 2.4vw, 34px);
+        line-height: 1.1;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        margin: 0;
+        color: #fff;
+    }
+    .vf-standfirst {
+        margin: 8px 0 0;
+        max-width: 70ch;
+        font-size: 18px;
+        line-height: 1.45;
+        color: var(--text);
+    }
+    .vf-meta {
+        margin: 8px 0 0;
+        font-size: 14px;
+        color: var(--muted);
+    }
+    .vf-meta a {
+        color: var(--text);
+        text-decoration: none;
+    }
+    .vf-meta a:hover {
+        color: #fff;
+        text-decoration: underline;
+    }
+
+    .vf-roll {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+    .vf-roll > li + li {
+        margin-top: 48px;
+    }
+    .vf-photo {
+        margin: 0;
+    }
+    .vf-shot img {
+        display: block;
+        max-width: 100%;
+        height: auto;
+        margin: 0 auto;
+    }
+    .vf-photo figcaption {
+        max-width: 68ch;
+        margin: 14px auto 0;
+    }
+    .vf-photo figcaption p,
+    .vf-text p {
+        margin: 0;
+        font-size: 16px;
+        line-height: 1.6;
+        color: var(--text);
+    }
+    .vf-credit {
+        display: block;
+        margin-top: 10px;
+        color: #fff;
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .vf-btn,
+    .vf-cap,
+    .vf-scale,
+    .vf-full,
+    .vf-af {
+        display: none;
+    }
+
+    /* With JS the viewer fits the screen */
+    .vf.is-live {
+        height: calc(100svh - 60px);
+        min-height: 560px;
+        display: flex;
+        flex-direction: column;
+    }
+    .vf-body {
+        flex: 1;
+        min-height: 0;
+        position: relative;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(260px, 320px);
+        grid-template-rows: minmax(0, 1fr) auto;
+        grid-template-areas: "stage cap" "scale cap";
+        column-gap: 28px;
+    }
+    .vf.is-live .vf-stage {
+        grid-area: stage;
+        min-height: 0;
+        padding: 0 var(--arrow);
+        position: relative;
+    }
+    .vf.is-live .vf-roll {
+        height: 100%;
+        min-height: 0;
+        container-type: size;
+        position: relative;
+    }
+    .vf.is-live .vf-roll > li {
+        display: none;
+        margin: 0;
+        height: 100%;
+    }
+    .vf.is-live .vf-roll > li.is-current {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .vf.is-live .vf-photo figcaption {
+        display: none;
+    }
+    .vf.is-live .vf-shot {
+        position: relative;
+        user-select: none;
+        -webkit-user-select: none;
+        touch-action: pan-y;
+        cursor: e-resize;
+    }
+    .vf.is-live .vf-shot.is-back {
+        cursor: w-resize;
+    }
+    .vf-lines {
+        position: relative;
+        display: block;
+        line-height: 0;
+    }
+    .vf.is-live .vf-lines {
+        margin: 11px;
+    }
+    .vf.is-live .vf-shot img {
+        width: auto;
+        max-width: calc(100cqw - 22px);
+        max-height: calc(100cqh - 22px);
+    }
+    .vf-lines::after {
+        --c: rgba(255, 255, 255, 0.9);
+        --l: 26px;
+        --t: 2px;
+        content: "";
+        position: absolute;
+        inset: -11px;
+        pointer-events: none;
+        background:
+            linear-gradient(var(--c), var(--c)) left top / var(--l) var(--t),
+            linear-gradient(var(--c), var(--c)) left top / var(--t) var(--l),
+            linear-gradient(var(--c), var(--c)) right top / var(--l) var(--t),
+            linear-gradient(var(--c), var(--c)) right top / var(--t) var(--l),
+            linear-gradient(var(--c), var(--c)) left bottom / var(--l) var(--t),
+            linear-gradient(var(--c), var(--c)) left bottom / var(--t) var(--l),
+            linear-gradient(var(--c), var(--c)) right bottom / var(--l) var(--t),
+            linear-gradient(var(--c), var(--c)) right bottom / var(--t) var(--l);
+        background-repeat: no-repeat;
+    }
+    .vf-curtain {
+        position: absolute;
+        inset: 0;
+        background: var(--ink);
+        transform: scaleY(0);
+        transform-origin: top;
+        pointer-events: none;
+        z-index: 2;
+    }
+
+    .vf.is-live .vf-btn {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 50%;
+        width: 56px;
+        height: 56px;
+        margin-top: -28px;
+        padding: 0;
+        background: none;
+        border: 1.5px solid rgba(255, 255, 255, 0.35);
+        border-radius: 50%;
+        color: #fff;
+        cursor: pointer;
+        z-index: 3;
+    }
+    .vf.is-live .vf-btn[data-step="-1"] { left: calc((var(--arrow) - 56px) / 2); }
+    .vf.is-live .vf-btn[data-step="1"] { right: calc((var(--arrow) - 56px) / 2); }
+    .vf.is-live .vf-btn:hover:not(:disabled) {
+        border-color: #fff;
+        background: rgba(255, 255, 255, 0.08);
+    }
+    .vf.is-live .vf-btn:disabled {
+        opacity: 0.25;
+        cursor: default;
+    }
+    .vf-btn svg {
+        width: 26px;
+        height: 26px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+    }
+
+    .vf.is-live .vf-full {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 11px;
+        right: calc((var(--arrow) - 40px) / 2);
+        z-index: 3;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        background: rgba(21, 31, 34, 0.55);
+        -webkit-backdrop-filter: blur(6px);
+        backdrop-filter: blur(6px);
+        border: 0;
+        border-radius: 50%;
+        color: #fff;
+        cursor: pointer;
+    }
+    .vf.is-live .vf-full:hover {
+        background: rgba(21, 31, 34, 0.8);
+    }
+    .vf-full svg {
+        width: 20px;
+        height: 20px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.8;
+    }
+    .vf-full .vf-out,
+    .vf.is-full .vf-full .vf-in {
+        display: none;
+    }
+    .vf.is-full .vf-full .vf-out {
+        display: block;
+    }
+
+    .vf.is-live .vf-cap {
+        grid-area: cap;
+        align-self: center;
+        display: block;
+        max-height: 100%;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+    }
+    .vf-cap.has-more {
+        -webkit-mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+        mask-image: linear-gradient(#000 calc(100% - 48px), transparent);
+    }
+    .vf-num {
+        font-size: 15px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+        margin-bottom: 12px;
+    }
+    .vf-num b,
+    .vf-count b {
+        color: #fff;
+        font-weight: 600;
+    }
+
+    .vf.is-live .vf-scale {
+        grid-area: scale;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        height: 52px;
+        padding: 0 var(--arrow);
+        position: relative;
+    }
+    .vf-ticks {
+        flex: 1;
+        display: flex;
+        align-items: flex-end;
+        height: 32px;
+        min-width: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .vf-tick {
+        flex: 1 1 0;
+        min-width: 0;
+        height: 100%;
+        position: relative;
+        background: none;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+    }
+    .vf-tick::before {
+        content: "";
+        position: absolute;
+        left: 50%;
+        bottom: 0;
+        width: 1px;
+        height: 10px;
+        background: rgba(255, 255, 255, 0.38);
+        transition: height 0.15s, background-color 0.15s;
+    }
+    .vf-tick.is-seen::before {
+        background: rgba(255, 255, 255, 0.8);
+    }
+    .vf-tick:hover::before {
+        height: 16px;
+        background: #fff;
+    }
+    .vf-tick[aria-current="true"]::before {
+        width: 3px;
+        margin-left: -1px;
+        height: 24px;
+        background: var(--cyan);
+    }
+    .vf-count,
+    .vf-who,
+    .vf-captoggle {
+        display: none;
+        flex: none;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+        color: var(--muted);
+    }
+    .vf-captoggle {
+        background: none;
+        border: 1px solid rgba(255, 255, 255, 0.35);
+        border-radius: 16px;
+        padding: 5px 12px;
+        color: #fff;
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+    }
+    .vf-peek {
+        position: absolute;
+        bottom: 46px;
+        width: 140px;
+        transform: translateX(-50%);
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 0.12s;
+        z-index: 4;
+    }
+    .vf-peek.is-on {
+        opacity: 1;
+    }
+    .vf-peek img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 3 / 2;
+        object-fit: cover;
+        background: var(--ink-2);
+        outline: 1px solid rgba(255, 255, 255, 0.5);
+    }
+    .vf-peek span {
+        display: block;
+        margin-top: 6px;
+        font-size: 12px;
+        line-height: 1.3;
+        color: #fff;
+        text-align: center;
+    }
+
+    /* Viewfinder mode */
+    html.vf-locked,
+    html.vf-locked body {
+        overflow: hidden;
+    }
+    .vf.is-full {
+        position: fixed;
+        inset: 0;
+        z-index: 10000;
+        height: 100vh;
+        height: 100dvh;
+        min-height: 0;
+        background: #000;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    }
+    .vf.is-full .vf-head {
+        display: none;
+    }
+    .vf.is-full .vf-body {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-areas: "stage" "scale";
+    }
+    .vf.is-full .vf-stage {
+        margin: 12px 12px 0;
+        border-radius: 22px;
+        overflow: hidden;
+        background: var(--ink);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+    }
+    .vf.is-full .vf-af {
+        display: block;
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: 44px;
+        height: 32px;
+        margin: -16px 0 0 -22px;
+        pointer-events: none;
+        z-index: 3;
+        opacity: 0;
+        --c: var(--cyan);
+        background:
+            linear-gradient(var(--c), var(--c)) left top / 9px 2px,
+            linear-gradient(var(--c), var(--c)) left top / 2px 9px,
+            linear-gradient(var(--c), var(--c)) right top / 9px 2px,
+            linear-gradient(var(--c), var(--c)) right top / 2px 9px,
+            linear-gradient(var(--c), var(--c)) left bottom / 9px 2px,
+            linear-gradient(var(--c), var(--c)) left bottom / 2px 9px,
+            linear-gradient(var(--c), var(--c)) right bottom / 9px 2px,
+            linear-gradient(var(--c), var(--c)) right bottom / 2px 9px;
+        background-repeat: no-repeat;
+    }
+    .vf.is-full .vf-cap {
+        display: none;
+        -webkit-mask-image: none;
+        mask-image: none;
+    }
+    .vf.is-full.show-cap .vf-cap {
+        display: block;
+        position: absolute;
+        left: 50%;
+        bottom: 64px;
+        transform: translateX(-50%);
+        width: min(720px, calc(100% - 48px));
+        max-height: 42%;
+        padding: 16px 20px;
+        background: rgba(0, 0, 0, 0.82);
+        border-radius: 12px;
+        z-index: 5;
+    }
+    .vf.is-full .vf-num {
+        display: none;
+    }
+    .vf.is-full .vf-scale {
+        padding: 0 24px;
+        height: 60px;
+    }
+    .vf.is-full .vf-count,
+    .vf.is-full .vf-who,
+    .vf.is-full .vf-captoggle {
+        display: block;
+    }
+    .vf.is-full .vf-who {
+        color: #fff;
+        max-width: 22ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .vf.is-full .vf-captoggle[aria-pressed="true"] {
+        background: #fff;
+        color: #000;
+    }
+
+    @media (max-width: 1099px) {
+        .vf {
+            --arrow: 0px;
+            padding: 14px 16px 6px;
+        }
+        .vf-head {
+            margin-bottom: 12px;
+        }
+        .vf-title {
+            font-size: 22px;
+        }
+        .vf-standfirst {
+            font-size: 15px;
+            line-height: 1.4;
+            margin-top: 6px;
+        }
+        .vf-meta {
+            font-size: 13px;
+            margin-top: 6px;
+        }
+        .vf-body {
+            display: flex;
+            flex-direction: column;
+        }
+        .vf.is-live .vf-stage {
+            flex: none;
+            height: min(50svh, 120vw);
+        }
+        .vf.is-live .vf-btn {
+            width: 44px;
+            height: 44px;
+            margin-top: -22px;
+            background: rgba(21, 31, 34, 0.6);
+            border: 0;
+        }
+        .vf.is-live .vf-btn:disabled {
+            visibility: hidden;
+        }
+        .vf.is-live .vf-btn[data-step="-1"] { left: 6px; }
+        .vf.is-live .vf-btn[data-step="1"] { right: 6px; }
+        .vf.is-live .vf-full {
+            top: 6px;
+            right: 6px;
+        }
+        .vf-btn svg {
+            width: 22px;
+            height: 22px;
+        }
+        .vf.is-live .vf-cap {
+            flex: 1;
+            min-height: 0;
+            align-self: stretch;
+            margin-top: 6px;
+            max-width: 68ch;
+        }
+        .vf-num {
+            display: none;
+        }
+        .vf.is-live .vf-scale {
+            flex: none;
+            height: 48px;
+            gap: 12px;
+        }
+        .vf.is-live .vf-count {
+            display: block;
+        }
+        .vf.is-full .vf-stage {
+            flex: 1;
+            height: auto;
+            min-height: 0;
+            margin: 8px 8px 0;
+            border-radius: 18px;
+        }
+        .vf.is-full .vf-scale {
+            padding: 0 16px;
+            height: 56px;
+        }
+        .vf.is-full .vf-who {
+            display: none;
+        }
+        .vf.is-full.show-cap .vf-cap {
+            bottom: 60px;
+            width: calc(100% - 32px);
+            max-height: 50%;
+            margin: 0;
+            flex: none;
+        }
+    }
+    @media (max-width: 600px) {
+        .vf-lines::after {
+            --l: 18px;
+            inset: -8px;
+        }
+        .vf.is-live .vf-lines {
+            margin: 8px;
+        }
+    }
+    @media (hover: none) {
+        .vf-peek {
+            display: none;
+        }
+    }
+</style>
+{% endif %}
+{% endblock %}
+
+{% block content %}
+{% if can_edit %}
+    <div class="container">
+        <p class="alert alert-info" style="margin-top: 12px;">
+            Readers see this article as a photo essay.
+            <a href="?edit=no">See it as a reader</a>
+        </p>
+    </div>
+    {{ block.super }}
+{% else %}
+    {% with essay=article_body|photo_essay %}
+        <article id="article-category-{{article.category.slug}}" class="pe">
+            {% with photos=essay.photos %}
+            <section class="vf" aria-label="{{ article.title|striptags }}">
+                <header class="vf-head">
+                    <h1 class="vf-title" id="article_title">{{ article.title|safe }}</h1>
+                    {% if article.subtitle %}<p class="vf-standfirst" id="article_subtitle">{{ article.subtitle|safe }}</p>{% endif %}
+                    <p class="vf-meta">
+                        {% if article.published %}<time datetime="{{ article.published|date:'c' }}">{{ article.published|date:"j F Y" }}</time>{% else %}Unpublished{% endif %}{% if article.cached_byline %} | <span id="article-byline">{{ article.cached_byline|safe }}</span>{% endif %}
+                    </p>
+                </header>
+
+                <div class="vf-body">
+                    <div class="vf-stage">
+                        <button type="button" class="vf-btn" data-step="-1" aria-label="Previous photo">
+                            <svg viewBox="0 0 26 26" aria-hidden="true"><path d="M16 5 8 13l8 8"/></svg>
+                        </button>
+                        <ol class="vf-roll">
+                            {% for p in photos %}
+                                <li id="photo-{{ p.number }}" {% if forloop.first %}class="is-current"{% endif %}>
+                                    <figure class="vf-photo">
+                                        <div class="vf-shot">
+                                            <span class="vf-lines">
+                                                <img src="{{ p.src }}"
+                                                     {% if p.enlarged %}srcset="{{ p.src }} 750w, {{ p.enlarged }} 1600w"
+                                                     sizes="100vw"{% endif %}
+                                                     alt="{{ p.alt }}"
+                                                     loading="{% if forloop.counter < 3 %}eager{% else %}lazy{% endif %}"
+                                                     decoding="async">
+                                            </span>
+                                        </div>
+                                        <figcaption>
+                                            <p class="pe-fig-caption">{{ p.caption|safe }}</p>
+                                            {% if p.credit %}<span class="vf-credit">Photo: {{ p.credit }}</span>{% endif %}
+                                        </figcaption>
+                                    </figure>
+                                </li>
+                            {% endfor %}
+                        </ol>
+                        <span class="vf-af" aria-hidden="true"></span>
+                        <button type="button" class="vf-btn" data-step="1" aria-label="Next photo">
+                            <svg viewBox="0 0 26 26" aria-hidden="true"><path d="m10 5 8 8-8 8"/></svg>
+                        </button>
+                        <button type="button" class="vf-full" aria-pressed="false" aria-label="Open viewfinder">
+                            <svg class="vf-in" viewBox="0 0 20 20" aria-hidden="true"><path d="M2 7V2h5M13 2h5v5M18 13v5h-5M7 18H2v-5"/></svg>
+                            <svg class="vf-out" viewBox="0 0 20 20" aria-hidden="true"><path d="M7 2v5H2M18 7h-5V2M13 18v-5h5M2 13h5v5"/></svg>
+                        </button>
+                    </div>
+
+                    <div class="vf-cap">
+                        <div class="vf-num" aria-hidden="true"><b>1</b> / {{ photos|length }}</div>
+                        <div class="vf-text" aria-live="polite"></div>
+                    </div>
+
+                    <div class="vf-scale">
+                        <span class="vf-count" aria-hidden="true"><b>1</b> / {{ photos|length }}</span>
+                        <div class="vf-ticks" role="group" aria-label="Go to photo">
+                            {% for p in photos %}<button type="button" class="vf-tick" data-n="{{ forloop.counter0 }}" data-src="{{ p.src }}" data-credit="{{ p.credit }}" aria-label="Photo {{ p.number }}{% if p.credit %} by {{ p.credit }}{% endif %}" {% if forloop.first %}aria-current="true"{% endif %}></button>{% endfor %}
+                        </div>
+                        <span class="vf-who"></span>
+                        <button type="button" class="vf-captoggle" aria-pressed="false">Caption</button>
+                        <div class="vf-peek" aria-hidden="true"><img alt=""><span></span></div>
+                    </div>
+                </div>
+            </section>
+            {% endwith %}
+
+            {% if essay.extras %}
+                <div class="pe-extras">{{ essay.extras|safe }}</div>
+            {% endif %}
+
+            <div class="pe-after">
+                {% if essay.photographers %}
+                    <p class="pe-credits">
+                        Photos by
+                        {% for name in essay.photographers %}<strong>{{ name }}</strong>{% if forloop.revcounter == 2 %} and {% elif not forloop.last %}, {% endif %}{% endfor %}.
+                    </p>
+                {% endif %}
+                {% with corrections=article.correction_set.all %}
+                    {% for correction in corrections reversed %}
+                        <div class="article__correction">
+                            <a id="update-{{correction.pk}}"></a>
+                            <span class="article__correction__type">
+                                {{correction.get_update_type_display}} on
+                                {{correction.created|date:"Y-m-d H:i"}}</span>
+                            <span class="article__correction_text">
+                                {% if correction.use_html %}{{correction.text|safe}}{% else %}{{correction.text|linebreaks|safe}}{% endif %}
+                            </span>
+                        </div>
+                    {% endfor %}
+                {% endwith %}
+                <div id="support_gu">
+                    <p style="text-align: center;">Support independent journalism <br />
+                        <a href="/donation/payfast/" class="btn btn-primary btn-lg" style="margin-bottom: 10px; margin-top: 5px">Donate using Payfast</a><br />
+                        <a href="https://pos.snapscan.io/qr/STB24E42"><img alt="Snapscan" src="/static/newsroom/images/snapscan-logo.png" style="width:120px;" /></a><br />
+                    </p>
+                </div>
+                <div class="article__details__share">
+                    {% include "newsroom/sharebuttons.html" %}
+                </div>
+                {% include 'newsroom/article_topics.html' %}
+                {% include 'subscribe.html' %}
+                {% include 'newsroom/article_next_article.html' %}
+                {% include 'newsroom/article_letters.html' %}
+                <div class="article__copyright" id="article_copyright">
+                    {{article.copyright|safe}}
+                </div>
+                <div class="extra-content__related-stories">
+                    {% include "newsroom/read_next.html" %}
+                </div>
+            </div>
+        </article>
+    {% endwith %}
+{% endif %}
+{% endblock %}
+
+{% block javascript-includes %}
+{{ block.super }}
+{% if not can_edit %}
+<script>
+(function () {
+    'use strict';
+    var root = document.querySelector('.vf');
+    if (!root) return;
+    var items = Array.prototype.slice.call(root.querySelectorAll('.vf-roll > li'));
+    if (items.length < 2) return;
+
+    var ticks = root.querySelectorAll('.vf-tick');
+    var counts = root.querySelectorAll('.vf-num b, .vf-count b');
+    var cap = root.querySelector('.vf-cap');
+    var text = root.querySelector('.vf-text');
+    var who = root.querySelector('.vf-who');
+    var af = root.querySelector('.vf-af');
+    var full = root.querySelector('.vf-full');
+    var capToggle = root.querySelector('.vf-captoggle');
+    var prevBtn = root.querySelector('[data-step="-1"]');
+    var nextBtn = root.querySelector('[data-step="1"]');
+    var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var current = 0;
+    var busy = false;
+
+    root.classList.add('is-live');
+
+    items.forEach(function (li) {
+        var curtain = document.createElement('div');
+        curtain.className = 'vf-curtain';
+        li.querySelector('.vf-shot').appendChild(curtain);
+    });
+
+    function load(i) {
+        var img = items[i] && items[i].querySelector('img');
+        if (img && img.loading === 'lazy') img.loading = 'eager';
+        return img;
+    }
+
+    function fade() {
+        cap.classList.toggle('has-more',
+            cap.scrollHeight - cap.scrollTop - cap.clientHeight > 4);
+    }
+
+    function focusMark() {
+        if (calm.matches || !root.classList.contains('is-full') || !af.animate) return;
+        af.animate(
+            [{ opacity: 0, transform: 'scale(1.4)' }, { opacity: 1, transform: 'scale(1)', offset: 0.35 },
+             { opacity: 1, offset: 0.7 }, { opacity: 0 }],
+            { duration: 900, easing: 'ease-out' }
+        );
+    }
+
+    function paint(i, quiet) {
+        items[current].classList.remove('is-current');
+        items[i].classList.add('is-current');
+        ticks[current].removeAttribute('aria-current');
+        ticks[current].classList.add('is-seen');
+        ticks[i].setAttribute('aria-current', 'true');
+        current = i;
+        Array.prototype.forEach.call(counts, function (c) { c.textContent = i + 1; });
+        text.innerHTML = items[i].querySelector('figcaption').innerHTML;
+        var credit = items[i].querySelector('.vf-credit');
+        who.textContent = credit ? credit.textContent : '';
+        cap.scrollTop = 0;
+        fade();
+        prevBtn.disabled = i === 0;
+        nextBtn.disabled = i === items.length - 1;
+        load(i + 1);
+        load(i - 1);
+        if (!quiet && history.replaceState) {
+            history.replaceState(null, '', '#photo-' + (i + 1));
+        }
+    }
+
+    function ready(img) {
+        if (!img || img.complete || !img.decode) return Promise.resolve();
+        var timeout = new Promise(function (r) { setTimeout(r, 450); });
+        return Promise.race([img.decode().catch(function () {}), timeout]);
+    }
+
+    function go(i) {
+        i = Math.max(0, Math.min(items.length - 1, i));
+        if (i === current || busy) return;
+        var img = load(i);
+        if (calm.matches || !Element.prototype.animate) {
+            paint(i);
+            return;
+        }
+        busy = true;
+        var from = items[current].querySelector('.vf-curtain');
+        from.style.transformOrigin = 'top';
+        from.animate(
+            [{ transform: 'scaleY(0)' }, { transform: 'scaleY(1)' }],
+            { duration: 90, easing: 'cubic-bezier(.6,0,1,1)', fill: 'forwards' }
+        ).finished.then(function () {
+            return ready(img);
+        }).then(function () {
+            from.getAnimations().forEach(function (a) { a.cancel(); });
+            paint(i);
+            var to = items[i].querySelector('.vf-curtain');
+            to.style.transformOrigin = 'bottom';
+            return to.animate(
+                [{ transform: 'scaleY(1)' }, { transform: 'scaleY(0)' }],
+                { duration: 150, easing: 'cubic-bezier(0,0,.3,1)' }
+            ).finished;
+        }).catch(function () {}).then(function () {
+            busy = false;
+            focusMark();
+        });
+    }
+
+    prevBtn.addEventListener('click', function () { go(current - 1); });
+    nextBtn.addEventListener('click', function () { go(current + 1); });
+    Array.prototype.forEach.call(ticks, function (t) {
+        t.addEventListener('click', function () { go(+t.dataset.n); });
+    });
+    cap.addEventListener('scroll', fade, { passive: true });
+    if ('ResizeObserver' in window) new ResizeObserver(fade).observe(cap);
+    else window.addEventListener('resize', fade);
+
+    var downX = null, downY = null;
+    root.addEventListener('pointerdown', function (e) {
+        if (!e.target.closest('.vf-shot') || e.target.closest('button')) return;
+        downX = e.clientX; downY = e.clientY;
+    });
+    root.addEventListener('pointerup', function (e) {
+        var shot = e.target.closest('.vf-shot');
+        if (downX === null || !shot) { downX = null; return; }
+        var dx = e.clientX - downX, dy = e.clientY - downY;
+        downX = null;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) {
+            go(current + (dx < 0 ? 1 : -1));
+        } else if (Math.abs(dx) < 8 && Math.abs(dy) < 8) {
+            var r = shot.getBoundingClientRect();
+            go(current + (e.clientX < r.left + r.width / 3 ? -1 : 1));
+        }
+    });
+    root.addEventListener('pointermove', function (e) {
+        var shot = e.target.closest('.vf-shot');
+        if (!shot || e.pointerType !== 'mouse') return;
+        var r = shot.getBoundingClientRect();
+        shot.classList.toggle('is-back', e.clientX < r.left + r.width / 3);
+    });
+
+    // arrow keys only while the viewer is mostly on screen
+    var inView = false;
+    if ('IntersectionObserver' in window) {
+        new IntersectionObserver(function (es) {
+            inView = es[0].intersectionRatio > 0.5;
+        }, { threshold: [0, 0.5, 1] }).observe(root.querySelector('.vf-stage'));
+    }
+    document.addEventListener('keydown', function (e) {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        var isFull = root.classList.contains('is-full');
+        if (e.key === 'Escape' && isFull) { setFull(false); return; }
+        if (!inView && !isFull) return;
+        var t = e.target;
+        if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+        var to = { ArrowLeft: current - 1, ArrowRight: current + 1, Home: 0, End: items.length - 1 }[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        go(to);
+    });
+
+    var peek = root.querySelector('.vf-peek');
+    var peekImg = peek.querySelector('img');
+    var peekName = peek.querySelector('span');
+    var scale = root.querySelector('.vf-scale');
+    Array.prototype.forEach.call(ticks, function (t) {
+        t.addEventListener('pointerenter', function (e) {
+            if (e.pointerType !== 'mouse') return;
+            peekImg.src = t.dataset.src;
+            peekName.textContent = t.dataset.credit;
+            var s = scale.getBoundingClientRect(), b = t.getBoundingClientRect();
+            var x = b.left + b.width / 2 - s.left;
+            peek.style.left = Math.max(70, Math.min(s.width - 70, x)) + 'px';
+            peek.classList.add('is-on');
+        });
+        t.addEventListener('pointerleave', function () {
+            peek.classList.remove('is-on');
+        });
+    });
+
+    // Covers the window where the Fullscreen API is missing (iPhone)
+    function setFull(on) {
+        if (on === root.classList.contains('is-full')) return;
+        root.classList.toggle('is-full', on);
+        document.documentElement.classList.toggle('vf-locked', on);
+        full.setAttribute('aria-pressed', on);
+        full.setAttribute('aria-label', on ? 'Close viewfinder' : 'Open viewfinder');
+        if (!on) {
+            root.classList.remove('show-cap');
+            capToggle.setAttribute('aria-pressed', 'false');
+        }
+        if (on && root.requestFullscreen && !document.fullscreenElement) {
+            root.requestFullscreen().catch(function () {});
+        } else if (!on && document.fullscreenElement) {
+            document.exitFullscreen().catch(function () {});
+        }
+        fade();
+        if (on) focusMark();
+    }
+    full.addEventListener('click', function (e) {
+        e.stopPropagation();
+        setFull(!root.classList.contains('is-full'));
+    });
+    document.addEventListener('fullscreenchange', function () {
+        if (!document.fullscreenElement) setFull(false);
+    });
+    capToggle.addEventListener('click', function () {
+        var on = root.classList.toggle('show-cap');
+        capToggle.setAttribute('aria-pressed', on);
+        fade();
+    });
+
+    var start = /^#photo-(\d+)$/.exec(location.hash);
+    var first = start ? Math.min(items.length, Math.max(1, +start[1])) - 1 : 0;
+    items[0].classList.remove('is-current');
+    items[first].classList.add('is-current');
+    current = first;
+    ticks[0].removeAttribute('aria-current');
+    paint(first, !start);
+    if (start) root.scrollIntoView();
+})();
+</script>
+{% endif %}
+{% endblock %}

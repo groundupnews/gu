@@ -1,0 +1,132 @@
+{# Festive break notice on the home page. Hides itself after 3 Jan 2027. #}
+{% now "Ymd" as today %}
+{% if today >= "20261201" and today <= "20270103" %} <style>
+    .gu-break {
+    position: relative;
+    overflow: hidden;
+    margin: 20px 0 8px;
+    padding: 34px 300px 34px 36px;
+    background: #151F22;
+    color: #fff;
+    font-family: Inter, sans-serif;
+    }
+
+    .gu-break__text {
+    position: relative;
+    z-index: 1;
+    max-width: 480px;
+    }
+
+    .gu-break__title {
+    margin: 0 0 12px;
+    font-family: Inter, sans-serif;
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.15;
+    color: #fff;
+    }
+
+    .gu-break__lead {
+    margin: 0 0 10px;
+    font-size: 18px;
+    line-height: 1.5;
+    color: #fff;
+    }
+
+    .gu-break__small {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.5;
+    color: #A9BBC0;
+    }
+
+    .gu-break__icon {
+    position: absolute;
+    top: 50%;
+    right: -40px;
+    width: 330px;
+    height: 330px;
+    transform: translateY(-50%);
+    fill: #5E6B6F;
+    }
+
+    .gu-break__icon circle {
+    fill: #3A4548;
+    }
+
+    .gu-break__close {
+    position: absolute;
+    z-index: 2;
+    top: 10px;
+    right: 12px;
+    padding: 4px 8px;
+    border: 0;
+    background: transparent;
+    color: #A9BBC0;
+    font-size: 26px;
+    line-height: 1;
+    cursor: pointer;
+    }
+
+    .gu-break__close:hover,
+    .gu-break__close:focus {
+    color: #fff;
+    }
+
+    @media (max-width: 699px) {
+    .gu-break {
+    display: flex;
+    flex-direction: column-reverse;
+    align-items: flex-start;
+    gap: 22px;
+    padding: 28px 20px 24px;
+    }
+
+    .gu-break__icon {
+    position: static;
+    width: 52px;
+    height: 52px;
+    transform: none;
+    }
+
+    .gu-break__title {
+    font-size: 25px;
+    padding-right: 24px;
+    }
+
+    .gu-break__lead {
+    font-size: 17px;
+    }
+    }
+    </style>
+
+    <section class="gu-break" id="gu-break" aria-labelledby="gu-break-title">
+        <button type="button" class="gu-break__close" aria-label="Dismiss this notice"
+            onclick="document.getElementById('gu-break').style.display='none';try{localStorage.setItem('gu-break-2026','1')}catch(e){}">&times;</button>
+        <div class="gu-break__text">
+            <h2 class="gu-break__title" id="gu-break-title">Happy festive season to all our readers</h2>
+            <p class="gu-break__lead">GroundUp is taking a publication break from 18 December to 4 January. Thank you
+                for reading with us this year.</p>
+            <p class="gu-break__small">Our phones and emails won't be monitored during the break. We'll be back with
+                news that matters in the new year.</p>
+        </div>
+        <svg class="gu-break__icon" aria-hidden="true" viewBox="0 0 31 31" focusable="false">
+            <path
+                d="M3.6,25.3c-1.7-2-2.8-4.2-3.3-6.7c-0.5-2.2-0.5-4.4,0.1-6.6c0.1-0.3,0.2-0.5,0.5-0.5c3.5,0,10.7,0,10.7,0S6.3,20.7,3.6,25.3z" />
+            <path
+                d="M19.3,19.3c0,0,5.3-9.1,8-13.7c0.6,0.8,1,1.4,1.4,2.1c2,3.5,2.7,7.2,1.8,11.2c-0.1,0.4-0.2,0.5-0.6,0.5C26.5,19.3,19.3,19.3,19.3,19.3z" />
+            <path
+                d="M10.6,17.4c0,0,5.2,8.8,7.9,13.3c-0.9,0.1-1.7,0.2-2.4,0.2c-4,0.1-7.5-1.2-10.5-3.7C5.2,27,5,26.8,5.2,26.4C6.9,23.6,10.6,17.4,10.6,17.4z" />
+            <path
+                d="M12.7,0.3c1.9-0.4,3.8-0.4,5.6-0.1c2.7,0.5,5.1,1.7,7.2,3.4C25.9,4,26,4.3,25.7,4.8c-1.6,2.7-5.2,8.7-5.2,8.7S15.3,4.7,12.7,0.3z" />
+            <path
+                d="M15.9,9.6c0,0-9.8,0-14.7,0c0-0.2,0.2-0.5,0.2-0.7C3.3,5.1,6.1,2.6,10,1c0.5-0.2,0.8-0.2,1.1,0.4C12.6,4,15.9,9.6,15.9,9.6z" />
+            <path
+                d="M15.2,21.3h14.5c0,0-0.2,0.5-0.3,0.8c-1.8,3.9-4.5,6.2-8.5,7.8c-0.3,0.1-0.6,0.2-0.8-0.2C18.5,27,15.2,21.3,15.2,21.3z" />
+            <circle cx="15.5" cy="15.5" r="3.1" />
+        </svg>
+    </section>
+    <script>
+        try {if (localStorage.getItem('gu-break-2026')) {document.getElementById('gu-break').style.display = 'none';} } catch (e) { }
+    </script>
+    {% endif %}
