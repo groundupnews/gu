@@ -40,6 +40,7 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         --text: rgba(255, 255, 255, 0.86);
         --muted: rgba(255, 255, 255, 0.6);
         --arrow: 72px;
+        --frame: 11px;
         background: var(--ink);
         color: #fff;
         font-family: Inter, 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -193,12 +194,19 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         line-height: 0;
     }
     .vf.is-live .vf-lines {
-        margin: 11px;
+        margin: var(--frame);
     }
     .vf.is-live .vf-shot img {
         width: auto;
-        max-width: calc(100cqw - 22px);
-        max-height: calc(100cqh - 22px);
+        max-width: calc(100cqw - 2 * var(--frame));
+        max-height: calc(100cqh - 2 * var(--frame));
+    }
+    /* Once the shape is known, fill the space, scaling small images up */
+    .vf.is-live .vf-shot img.has-ar {
+        width: min(100cqw - 2 * var(--frame), (100cqh - 2 * var(--frame)) * var(--ar));
+        height: auto;
+        max-width: none;
+        max-height: none;
     }
     .vf-lines::after {
         --c: rgba(255, 255, 255, 0.9);
@@ -206,7 +214,7 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         --t: 2px;
         content: "";
         position: absolute;
-        inset: -11px;
+        inset: calc(-1 * var(--frame));
         pointer-events: none;
         background:
             linear-gradient(var(--c), var(--c)) left top / var(--l) var(--t),
@@ -519,14 +527,22 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
     @media (max-width: 1099px) {
         .vf {
             --arrow: 0px;
-            --stage-h: min(42svh, 110vw);
+            /* tall enough for the essay's usual photo shape at full width */
+            --stage-h: min(calc((100vw - 32px - 2 * var(--frame)) / var(--ar-main, 1.5) + 2 * var(--frame)), 60svh);
             padding: 14px 16px 6px;
         }
-        /* The head scrolls away; photo, scale and caption fit one screen below it */
+        /* Fills at least the screen with everything centred in it. The caption box is
+           as tall as the longest caption, so nothing moves between photos. */
         .vf.is-live:not(.is-full) {
             height: auto;
-            min-height: 0;
-            display: block;
+            min-height: calc(100svh - 60px);
+            justify-content: center;
+        }
+        .vf.is-live:not(.is-full) .vf-body {
+            flex: none;
+        }
+        .vf.is-live:not(.is-full) .vf-cap {
+            min-height: min(var(--cap-min, 0px), calc(100svh - var(--stage-h) - 56px - 24px));
         }
         .vf-head {
             margin-bottom: 12px;
@@ -571,11 +587,33 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
             width: 22px;
             height: 22px;
         }
+        /* Upright, the buttons move into the row under the photo */
+        .vf.is-live .vf-scale .vf-btn,
+        .vf.is-live .vf-scale .vf-full {
+            position: static;
+            flex: none;
+            width: 40px;
+            height: 40px;
+            margin: 0;
+            background: none;
+            border: 1.5px solid rgba(255, 255, 255, 0.35);
+            -webkit-backdrop-filter: none;
+            backdrop-filter: none;
+        }
+        .vf.is-live .vf-scale .vf-btn:disabled {
+            visibility: visible;
+        }
+        .vf-scale [data-step="-1"] { order: -2; }
+        .vf-scale .vf-count { order: -1; }
+        .vf-scale [data-step="1"] { order: 1; }
+        .vf-scale .vf-who { order: 2; }
+        .vf-scale .vf-captoggle { order: 3; }
+        .vf-scale .vf-full { order: 4; }
         .vf.is-live .vf-cap {
             order: 2;
             flex: none;
             align-self: stretch;
-            max-height: calc(100svh - var(--stage-h) - 48px - 24px);
+            max-height: calc(100svh - var(--stage-h) - 56px - 24px);
             max-width: 68ch;
             padding-bottom: 8px;
         }
@@ -585,8 +623,8 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         .vf.is-live .vf-scale {
             order: 1;
             flex: none;
-            height: 48px;
-            gap: 12px;
+            height: 56px;
+            gap: 10px;
         }
         .vf.is-live .vf-count {
             display: block;
@@ -600,7 +638,7 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         }
         .vf.is-full .vf-scale {
             padding: 0 16px;
-            height: 56px;
+            height: 60px;
         }
         .vf.is-full .vf-who {
             display: none;
@@ -622,6 +660,9 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         .vf.is-live:not(.is-full) .vf-body {
             height: 100svh;
         }
+        .vf.is-live:not(.is-full) .vf-cap {
+            min-height: 0;
+        }
         .vf.is-live .vf-stage {
             height: auto;
         }
@@ -635,12 +676,19 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         }
     }
     @media (max-width: 600px) {
+        .vf {
+            --frame: 8px;
+        }
         .vf-lines::after {
             --l: 18px;
-            inset: -8px;
         }
-        .vf.is-live .vf-lines {
-            margin: 8px;
+    }
+    @media (max-width: 420px) {
+        .vf.is-full .vf-ticks {
+            display: none;
+        }
+        .vf.is-full .vf-captoggle {
+            margin-left: auto;
         }
     }
     @media (hover: none) {
@@ -811,6 +859,65 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         li.querySelector('.vf-shot').appendChild(curtain);
     });
 
+    function shape(img, first) {
+        if (!img.naturalWidth) return;
+        var ar = img.naturalWidth / img.naturalHeight;
+        img.style.setProperty('--ar', ar);
+        img.classList.add('has-ar');
+        if (first) root.style.setProperty('--ar-main', ar);
+    }
+    items.forEach(function (li, i) {
+        var img = li.querySelector('img');
+        if (img.complete) shape(img, i === 0);
+        else img.addEventListener('load', function () { shape(img, i === 0); });
+    });
+
+    var stage = root.querySelector('.vf-stage');
+    var roll = root.querySelector('.vf-roll');
+    var scale = root.querySelector('.vf-scale');
+    var upright = window.matchMedia('(max-width: 1099px) and (orientation: portrait)');
+    function place() {
+        if (upright.matches) {
+            scale.appendChild(prevBtn);
+            scale.appendChild(nextBtn);
+            scale.appendChild(full);
+        } else {
+            stage.insertBefore(prevBtn, roll);
+            stage.appendChild(nextBtn);
+            stage.appendChild(full);
+        }
+    }
+    var probe = document.createElement('div');
+    probe.className = 'vf-text';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.cssText = 'position: absolute; top: 0; left: 0; visibility: hidden;';
+    function sizeCap() {
+        if (!upright.matches || root.classList.contains('is-full')) return;
+        probe.style.width = text.clientWidth + 'px';
+        root.appendChild(probe);
+        var tallest = 0;
+        items.forEach(function (li) {
+            probe.innerHTML = li.querySelector('figcaption').innerHTML;
+            tallest = Math.max(tallest, probe.offsetHeight);
+        });
+        root.removeChild(probe);
+        root.style.setProperty('--cap-min', tallest + 8 + 'px');
+    }
+    function layout() {
+        place();
+        sizeCap();
+    }
+    layout();
+    if (upright.addEventListener) upright.addEventListener('change', layout);
+    else upright.addListener(layout);
+    var lastWidth = window.innerWidth;
+    window.addEventListener('resize', function () {
+        if (window.innerWidth === lastWidth) return;
+        lastWidth = window.innerWidth;
+        sizeCap();
+    });
+    if (document.fonts) document.fonts.ready.then(sizeCap);
+
     function load(i) {
         var img = items[i] && items[i].querySelector('img');
         if (img && img.loading === 'lazy') img.loading = 'eager';
@@ -946,7 +1053,6 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
     var peek = root.querySelector('.vf-peek');
     var peekImg = peek.querySelector('img');
     var peekName = peek.querySelector('span');
-    var scale = root.querySelector('.vf-scale');
     Array.prototype.forEach.call(ticks, function (t) {
         t.addEventListener('pointerenter', function (e) {
             if (e.pointerType !== 'mouse') return;
@@ -978,6 +1084,7 @@ Photo essay. Editors work on the standard page; ?edit=no shows the reader view.
         }
         fade();
         if (on) focusMark();
+        else sizeCap();
     }
     full.addEventListener('click', function (e) {
         e.stopPropagation();
