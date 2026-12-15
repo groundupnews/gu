@@ -59,7 +59,10 @@ LEVEL_CHOICES = (
 )
 
 # Used to prevent disaster on the template fields
-DETAIL_TEMPLATE_CHOICES = (("newsroom/article_detail.html", "Standard"),)
+DETAIL_TEMPLATE_CHOICES = (
+    ("newsroom/article_detail.html", "Standard"),
+    ("newsroom/photo_essay/viewfinder.html", "Photo essay"),
+)
 
 SUMMARY_TEMPLATE_CHOICES = (
     ("newsroom/article_summary.html", "Standard"),
