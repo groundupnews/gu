@@ -30,7 +30,7 @@ from licencing.models import Licence
 from filebrowser.base import FileObject
 from bs4 import BeautifulSoup
 
-from . import pasted_images, settings, utils
+from . import pasted_images, private_originals, settings, utils
 
 
 logger = logging.getLogger("django")
@@ -1900,7 +1900,38 @@ class VideoChapter(models.Model):
         ]
 
 
+class RedactedPhoto(models.Model):
+    """See private_originals.py"""
+
+    # relative to MEDIA_ROOT
+    redacted = models.CharField(max_length=500, unique=True)
+    original = models.CharField(max_length=500, db_index=True)
+    user = models.ForeignKey(User, blank=True, null=True, on_delete=models.SET_NULL)
+    hide_original = models.BooleanField(
+        default=True, help_text="Only staff may see the original."
+    )
+    saved = models.BooleanField(
+        default=False, help_text="Something that uses the redacted photo was saved."
+    )
+    made_private = models.DateTimeField(blank=True, null=True)
+    created = models.DateTimeField(auto_now_add=True, editable=False)
+    modified = models.DateTimeField(auto_now=True, editable=False)
+
+    class Meta:
+        ordering = ["-created", "-pk"]
+
+    def __str__(self):
+        return os.path.basename(self.redacted)
+
+
 # Signals
+
+
+@receiver(models.signals.post_save)
+@receiver(models.signals.post_delete)
+def hide_originals_of_redacted_photos(instance, raw=False, **kwargs):
+    if not raw:
+        private_originals.after_change(instance)
 
 
 @receiver(password_changed)
