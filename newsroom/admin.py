@@ -302,7 +302,7 @@ class ArticleAdmin(admin.ModelAdmin):
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js?v=20220203",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
             "/static/newsroom/js/statistics.js?v=20220203",
             "/static/newsroom/js/admin_enhance.js?v=20220203",
             "/static/socialmedia/js/tweets.js?v=20220203",
@@ -664,7 +664,7 @@ class VideoAdminForm(forms.ModelForm):
         model = models.Video
         fields = "__all__"
         widgets = {
-            # gu-ckeditor is what ck_init_admin.js attaches the editor to
+            # gu-ckeditor is what ck_init_admin.js?v=20270102 attaches the editor to
             "body": forms.Textarea(attrs={"class": "gu-ckeditor", "rows": 20}),
         }
 
@@ -767,7 +767,7 @@ class VideoAdmin(admin.ModelAdmin):
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js?v=20260824",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
         ]
 
 
@@ -829,7 +829,7 @@ class FlatPageAdmin(FlatPageAdmin):
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
         ]
 
 

@@ -1,4 +1,7 @@
 
+CKEDITOR.plugins.addExternal('guphotos', '/static/newsroom/js/gu_photos/',
+                             'plugin.js?v=20270102');
+
 CKEDITOR.editorConfig = function( config ) {
     config.toolbarGroups = [
 	{ name: 'editing', groups: [ 'find', 'selection', 'editing' ] },
@@ -18,9 +21,9 @@ CKEDITOR.editorConfig = function( config ) {
 	{ name: 'document', groups: [ 'document', 'doctools', 'mode' ] }
     ];
 
-    config.removeButtons = 'ExportPdf,NewPage,Preview,Print,Templates,Save,Cut,Copy,Paste,PasteText,PasteFromWord,Form,Checkbox,Radio,TextField,Textarea,Select,Button,ImageButton,HiddenField,CopyFormatting,JustifyLeft,JustifyCenter,JustifyRight,JustifyBlock,BidiLtr,BidiRtl,Language,PageBreak,About,Scayt';
+    config.removeButtons = 'Image,ExportPdf,NewPage,Preview,Print,Templates,Save,Cut,Copy,Paste,PasteText,PasteFromWord,Form,Checkbox,Radio,TextField,Textarea,Select,Button,ImageButton,HiddenField,CopyFormatting,JustifyLeft,JustifyCenter,JustifyRight,JustifyBlock,BidiLtr,BidiRtl,Language,PageBreak,About,Scayt';
 
-    config.extraPlugins = 'find,sourcedialog,indentblock,youtube,uploadimage';
+    config.extraPlugins = 'find,sourcedialog,indentblock,youtube,uploadimage,guphotos';
     config.removePlugins =
         'contextmenu,liststyle,tabletools,tableselection,exportpdf';
     config.stylesSet = 'gu_styles';

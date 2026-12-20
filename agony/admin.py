@@ -52,7 +52,7 @@ class QandAAdmin(admin.ModelAdmin):
         js = [
             '//cdn.ckeditor.com/4.11.2/standard-all/ckeditor.js',
             '/static/newsroom/js/ck_styles.js?v=20260721',
-            '/static/newsroom/js/ck_init_admin.js',
+            '/static/newsroom/js/ck_init_admin.js?v=20270102',
         ]
 
 
