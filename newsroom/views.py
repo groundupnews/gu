@@ -41,7 +41,7 @@ from letters.settings import DAYS_AGO
 from agony.models import QandA
 from pgsearch.utils import searchArticlesAndPhotos
 
-from . import models, pasted_images, settings, utils
+from . import models, pasted_images, private_originals, settings, utils
 from .forms import (
     ArticleForm,
     ArticleNewForm,
@@ -910,6 +910,7 @@ def article_post(request, slug):
             messages.add_message(request, messages.WARNING, clash_msg)
         for msg in utils.pasted_image_messages(article):
             messages.add_message(request, messages.WARNING, msg)
+        private_originals.tell_editor(request, article)
         return HttpResponseRedirect(
             reverse("newsroom:article.detail", args=(article.slug,))
         )
@@ -1653,6 +1654,7 @@ class VideoFormMixin:
         messages.add_message(
             self.request, messages.INFO, "Video saved: " + self.object.title
         )
+        private_originals.tell_editor(self.request, self.object)
         return response
 
 

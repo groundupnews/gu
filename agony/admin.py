@@ -3,6 +3,7 @@ from django import forms
 from django.utils.translation import gettext_lazy
 
 from agony.models import QandA
+from newsroom import private_originals
 
 class QandAAdmin(admin.ModelAdmin):
     list_display = ['summary_question', 'sender_name', 'sender_email',
@@ -34,6 +35,10 @@ class QandAAdmin(admin.ModelAdmin):
                 ('created', 'modified',),)
         }),
     )
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        private_originals.tell_editor(request, obj)
 
     def unpublish_qandas(self, request, queryset):
         rows_updated = queryset.update(status='N', published=None)
