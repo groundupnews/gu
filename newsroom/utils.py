@@ -258,11 +258,11 @@ def linkImages(soup):
             vBegin = url.find("_versions/")
             vEnd = vBegin + lenVersions
 
-            eBegin = url.find("_extra_large")
+            eBegin = url.rfind("_extra_large")
             if eBegin > -1:
                 eEnd = eBegin + extra_large_len
             else:
-                eBegin = url.find("_huge")
+                eBegin = url.rfind("_huge")
                 eEnd = eBegin + huge_len
 
             rest = url[eEnd:]

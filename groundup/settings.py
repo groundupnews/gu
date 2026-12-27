@@ -228,6 +228,9 @@ STATIC_URL = "/static/"
 MEDIA_URL = "/media/"
 AUDIO_URL = "/media/uploads/sound/summaries/"
 MEDIA_ROOT = os.path.join(BASE_DIR, "media/")
+# Originals of redacted photos, by default in private_media next to MEDIA_ROOT.
+# The web server must not serve this folder.
+# PRIVATE_MEDIA_ROOT = "/some/where/private_media"
 STATIC_ROOT = os.path.join(BASE_DIR, "static/")
 AUDIO_DIR = "uploads/sound/summaries/"
 

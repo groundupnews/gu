@@ -3,6 +3,7 @@ from django import forms
 from django.utils.translation import gettext_lazy
 
 from agony.models import QandA
+from newsroom import private_originals
 
 class QandAAdmin(admin.ModelAdmin):
     list_display = ['summary_question', 'sender_name', 'sender_email',
@@ -35,6 +36,10 @@ class QandAAdmin(admin.ModelAdmin):
         }),
     )
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        private_originals.tell_editor(request, obj)
+
     def unpublish_qandas(self, request, queryset):
         rows_updated = queryset.update(status='N', published=None)
         if rows_updated == 1:
@@ -52,7 +57,7 @@ class QandAAdmin(admin.ModelAdmin):
         js = [
             '//cdn.ckeditor.com/4.11.2/standard-all/ckeditor.js',
             '/static/newsroom/js/ck_styles.js?v=20260721',
-            '/static/newsroom/js/ck_init_admin.js',
+            '/static/newsroom/js/ck_init_admin.js?v=20270102',
         ]
 
 

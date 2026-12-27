@@ -1,3 +1,4 @@
+import logging
 import re
 
 from django import forms
@@ -5,6 +6,8 @@ from django.contrib import admin, messages
 from django.contrib.flatpages.admin import FlatPageAdmin
 from django.contrib.flatpages.models import FlatPage
 from django.core.exceptions import ValidationError
+from django.core.files.storage import default_storage
+from django.utils.text import get_text_list
 from django.utils.translation import gettext_lazy as _
 from django.db.models import Count, Sum
 from django.db.models import F
@@ -22,8 +25,10 @@ from republisher.admin import RepublisherInline
 from socialmedia.admin import TweetInline
 from socialmedia.common import SCHEDULE_RESULTS
 
-from . import history_diff, models, utils
+from . import history_diff, models, private_originals, utils
 from .forms import VideoRolesField
+
+logger = logging.getLogger(__name__)
 
 # Used to select sizes of images
 IMAGE_SIZE_CHOICES = [
@@ -296,13 +301,14 @@ class ArticleAdmin(admin.ModelAdmin):
             self.message_user(request, clash_msg, level=messages.WARNING)
         for msg in utils.pasted_image_messages(obj):
             self.message_user(request, msg, level=messages.WARNING)
+        private_originals.tell_editor(request, obj)
 
     class Media:
         css = {"all": ("/static/newsroom/css/admin_enhance.css",)}
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js?v=20220203",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
             "/static/newsroom/js/statistics.js?v=20220203",
             "/static/newsroom/js/admin_enhance.js?v=20220203",
             "/static/socialmedia/js/tweets.js?v=20220203",
@@ -429,6 +435,12 @@ class ArticleHistoryAdmin(admin.ModelAdmin):
         article = models.Article.objects.get(pk=entry.article_id)
         if getattr(article, field) == previous:
             messages.info(request, f"{label} already has that value.")
+        elif hidden := private_originals.brings_back(previous, getattr(article, field)):
+            messages.error(
+                request,
+                f"{label} was not changed. The earlier version has {hidden}, which has "
+                "since been redacted. Copy the text you need into the article instead.",
+            )
         else:
             setattr(article, field, previous)
             article.user = request.user
@@ -763,11 +775,15 @@ class VideoAdmin(admin.ModelAdmin):
         ),
     )
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        private_originals.tell_editor(request, obj)
+
     class Media:
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js?v=20260824",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
         ]
 
 
@@ -824,13 +840,102 @@ class FlatPageAdmin(FlatPageAdmin):
     )
     inlines = (FlatPageImageInline,)
 
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        private_originals.tell_editor(request, obj)
+
     class Media:
         css = {"all": ("/static/newsroom/css/admin_enhance.css",)}
         js = [
             "//cdn.ckeditor.com/4.14.0/standard-all/ckeditor.js",
             "/static/newsroom/js/ck_styles.js?v=20261127",
-            "/static/newsroom/js/ck_init_admin.js",
+            "/static/newsroom/js/ck_init_admin.js?v=20270102",
         ]
+
+
+@admin.register(models.RedactedPhoto)
+class RedactedPhotoAdmin(admin.ModelAdmin):
+    list_display = ("redacted_photo", "original_photo", "status", "user", "created")
+    list_display_links = None
+    list_select_related = ("user",)
+    search_fields = ("original", "redacted")
+    actions = ("make_public", "make_private")
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(saved=True)
+
+    def has_module_permission(self, request):
+        return request.user.is_staff
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_staff
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False  # the private file would be lost
+
+    def has_move_permission(self, request):
+        return request.user.has_perm("newsroom.change_article")
+
+    @admin.display(description="Redacted photo")
+    def redacted_photo(self, record):
+        url = default_storage.url(record.redacted)
+        return format_html('<a href="{}">{}</a>', url, record)
+
+    @admin.display(description="Original")
+    def original_photo(self, record):
+        url = reverse("newsroom:photos.original", args=[record.pk])
+        name = record.original.removeprefix("uploads/images/")
+        return format_html('<a href="{}">{}</a>', url, name)
+
+    @admin.display(description="Status")
+    def status(self, record):
+        state, uses = private_originals.status(record)
+        return {
+            "private": "Staff only",
+            "public": "Public, chosen by the editor",
+            "failed": "Public, because it could not be moved",
+            "used": "Public, because it is used in ",
+            "copy": "Staff only, but a copy is used in ",
+        }[state] + get_text_list(uses, "and")
+
+    @admin.action(description="Make the originals staff only", permissions=["move"])
+    def make_private(self, request, queryset):
+        private_originals.make_private(queryset.filter(made_private=None))
+        for record in queryset.all():
+            state, uses = private_originals.status(record)
+            level = {"private": messages.SUCCESS, "failed": messages.ERROR}
+            self.message_user(
+                request,
+                f"{record.original}: {self.status(record)}",
+                level.get(state, messages.WARNING),
+            )
+
+    @admin.action(description="Make the originals public", permissions=["move"])
+    def make_public(self, request, queryset):
+        for record in queryset:
+            if private_originals.original_file(record, public=False) is None:
+                record.hide_original = False
+                record.save(update_fields=["hide_original", "modified"])
+                self.message_user(request, f"{record.original} stays public.")
+                continue
+            try:
+                private_originals.make_public(record)
+            except (OSError, private_originals.PrivateError) as e:
+                logger.warning("Could not put back %s", record.original, exc_info=True)
+                reason = e if isinstance(e, private_originals.PrivateError) else ""
+                self.message_user(
+                    request,
+                    f"{record.original} could not be put back. {reason}",
+                    messages.ERROR,
+                )
+            else:
+                self.message_user(request, f"{record.original} is now public.")
 
 
 # Re-register FlatPageAdmin

@@ -54,12 +54,15 @@ class PngToJpegNamer(VersionNamer):
         return super().get_version_name()
 
     def get_original_name(self):
-        # photo_large.png.jpg -> photo.png
-        root, png_ext = os.path.splitext(self.file_object.filename_root)
-        if self.extension.lower() == ".jpg" and png_ext.lower() == ".png":
-            name, _, suffix = root.rpartition("_")
-            if name and suffix in VERSIONS:
-                return name + png_ext
+        # photo_large.jpg -> photo.jpg and photo_large.png.jpg -> photo.png
+        root, ext = self.file_object.filename_root, self.extension
+        png_root, png_ext = os.path.splitext(root)
+        if ext.lower() == ".jpg" and png_ext.lower() == ".png":
+            root, ext = png_root, png_ext
+        # longest first, or photo_extra_large.jpg becomes photo_extra.jpg
+        for suffix in sorted(VERSIONS, key=len, reverse=True):
+            if root.endswith("_" + suffix) and root != "_" + suffix:
+                return root[: -len(suffix) - 1] + ext
         return super().get_original_name()
 
 

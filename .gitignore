@@ -21,6 +21,7 @@ eggs
 parts
 src/*.egg-info
 media/
+private_media/
 *-journal
 output.txt
 fbtest.py

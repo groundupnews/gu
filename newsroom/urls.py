@@ -1,7 +1,7 @@
 from django.views.decorators.cache import cache_page
 from django.views.generic.base import RedirectView
 from django.urls import path, re_path
-from . import api, feeds, settings, views
+from . import api, feeds, photo_views, settings, views
 from . import feeds, settings, views
 from .utils import cache_except_staff
 
@@ -367,6 +367,20 @@ urlpatterns = [
         views.article_image_upload,
         name="article.image_upload",
     ),
+    path("article_photos/", photo_views.photo_list, name="photos.list"),
+    path("article_photos/people/", photo_views.photo_people, name="photos.people"),
+    path("article_photos/details/", photo_views.photo_details, name="photos.details"),
+    path("article_photos/thumb/", photo_views.photo_thumbnail, name="photos.thumb"),
+    path("article_photos/upload/", photo_views.photo_upload, name="photos.upload"),
+    path("article_photos/folder/", photo_views.photo_folder, name="photos.folder"),
+    path("article_photos/uses/", photo_views.photo_uses, name="photos.uses"),
+    path("article_photos/edit/", photo_views.photo_edit, name="photos.edit"),
+    path(
+        "article_photos/original/<int:pk>/",
+        photo_views.photo_original,
+        name="photos.original",
+    ),
+    path("article_photos/use/", photo_views.photo_use, name="photos.use"),
     re_path(r"^author/$", views.AuthorList.as_view(), name="author.list"),
     re_path(
         r"^author/([0-9]+)/$",

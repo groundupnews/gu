@@ -3,25 +3,46 @@ body {
     padding-top: 0 !important;
 }
 
-img {
-    max-width: 800px !important;
-}
-
 .summary-text {
     display: block !important;
 }
 
+/* same width and type as the article page */
 body {
-    font-family: 'sans-serif';
+    max-width: 750px;
+    margin: 0 auto;
+    padding: 20px !important;
+    font-family: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 17px;
+    line-height: 1.5;
+    color: #333;
+}
+
+img {
+    max-width: 100% !important;
+    height: auto;
+    vertical-align: bottom;
+}
+
+p {
+    margin: 0 0 16px;
 }
 
 .caption {
     background-color: #EFEFEF;
-    color: #4b5253;
-    font-weight: 600;
+    color: black;
     font-size: 14px;
-    line-height: 22px;
+    line-height: 20px;
     padding: 15px;
+}
+
+/* or it wraps onto a line of its own */
+img.gu_counter {
+    position: absolute;
+}
+
+p:has(img:not(.gu_counter)):has(+ .caption) {
+    margin-bottom: 0;
 }
 
 .intro {

@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 import re
+from unittest import mock
 from decimal import *
 
 from bs4 import BeautifulSoup as bs
@@ -14,6 +15,7 @@ from newsroom.models import (
     Article,
     ArticleHistory,
     Category,
+    RedactedPhoto,
     Topic,
     Author,
     Correction,
@@ -3227,6 +3229,950 @@ class PastedImageTest(TestCase):
         response = self.upload(b"this is not an image", name="notes.txt")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json()["uploaded"], 0)
+
+
+HALF = {"x": 0.1, "y": 0.2, "w": 0.5, "h": 0.5}
+
+
+class PhotoLibraryTest(TestCase):
+    """The photo picker in the article editors."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+
+        from django.core.cache import cache
+
+        self.media_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.media_root, ignore_errors=True)
+        private_root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, private_root, ignore_errors=True)
+        override = override_settings(
+            MEDIA_ROOT=self.media_root,
+            PRIVATE_MEDIA_ROOT=private_root,
+            CACHES={
+                "default": {
+                    "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+                    "LOCATION": "photo-library-test",
+                }
+            },
+        )
+        override.enable()
+        self.addCleanup(override.disable)
+        cache.clear()
+        self.staff = User.objects.create_user("picker", "p@example.com", "abcde")
+        self.staff.is_staff = True
+        self.staff.save()
+        self.client.force_login(self.staff)
+        self.ashraf = "uploads/images/photographers/Ashraf Hendricks"
+        self.add(f"{self.ashraf}/betway-1.jpg", age=300)
+        self.add(f"{self.ashraf}/betway-2.jpg", age=200)
+        self.add("uploads/images/photographers/judas_sekwela/school.jpg", age=100)
+        self.add("uploads/images/Graphics/map.png", age=400)
+
+    def add(self, path, size=(1500, 1000), age=0, **options):
+        import time
+
+        from PIL import Image
+
+        full = os.path.join(self.media_root, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        Image.new("RGB", size, (10, 90, 160)).save(full, **options)
+        os.utime(full, (time.time() - age, time.time() - age))
+        return path
+
+    def image_file(self, name="new photo.JPG", size=(1500, 1000), fmt="JPEG", **options):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        out = io.BytesIO()
+        Image.new("RGB", size, (10, 90, 160)).save(out, fmt, **options)
+        return SimpleUploadedFile(name, out.getvalue())
+
+    def get(self, view="list", /, **params):
+        return self.client.get(reverse(f"newsroom:photos.{view}"), params)
+
+    def post(self, view, /, **params):
+        return self.client.post(reverse(f"newsroom:photos.{view}"), params)
+
+    def names(self, response):
+        return [p["name"] for p in response.json()["photos"]]
+
+    def size_of(self, path):
+        from PIL import Image
+
+        with Image.open(os.path.join(self.media_root, path)) as im:
+            return im.size
+
+    def test_only_staff(self):
+        for client in (Client(), Client()):
+            for name in ("list", "details", "thumb", "uses"):
+                response = client.get(reverse(f"newsroom:photos.{name}"))
+                self.assertEqual(response.status_code, 403)
+            for name in ("upload", "folder", "edit", "use"):
+                response = client.post(reverse(f"newsroom:photos.{name}"))
+                self.assertEqual(response.status_code, 403)
+            reader = User.objects.create_user(f"reader{id(client)}", "", "abcde")
+            client.force_login(reader)
+            self.assertEqual(
+                client.get(reverse("newsroom:photos.list")).status_code, 403
+            )
+
+    def test_latest_photos_from_every_folder(self):
+        self.assertEqual(
+            self.names(self.get()),
+            ["school.jpg", "betway-2.jpg", "betway-1.jpg", "map.png"],
+        )
+
+    def test_folder_lists_folders_and_photos(self):
+        data = self.get(folder="uploads/images/photographers").json()
+        self.assertEqual(
+            [f["name"] for f in data["folders"]], ["Ashraf Hendricks", "judas_sekwela"]
+        )
+        self.assertEqual(data["photos"], [])
+        response = self.get(folder=self.ashraf)
+        self.assertEqual(self.names(response), ["betway-2.jpg", "betway-1.jpg"])
+
+    def test_search_matches_folder_and_file_names(self):
+        response = self.get(q="ashraf betway-1")
+        self.assertEqual(self.names(response), ["betway-1.jpg"])
+        response = self.get(q="Judas Sekwela")
+        self.assertEqual(self.names(response), ["school.jpg"])
+        self.assertEqual(
+            [f["name"] for f in response.json()["folders"]], ["judas_sekwela"]
+        )
+
+    def test_old_sized_copies_are_left_out(self):
+        self.add(f"{self.ashraf}/betway-1_extra_large.jpg")
+        self.add(f"{self.ashraf}/really_large.jpg")
+        names = self.names(self.get(folder=self.ashraf))
+        self.assertNotIn("betway-1_extra_large.jpg", names)
+        self.assertIn("really_large.jpg", names)
+
+    def test_pages(self):
+        from unittest.mock import patch
+
+        with patch("newsroom.photo_library.PER_PAGE", 3):
+            first, second = self.get().json(), self.get(page=2).json()
+        self.assertEqual((len(first["photos"]), first["more"]), (3, True))
+        self.assertEqual((len(second["photos"]), second["more"]), (1, False))
+
+    def test_paths_outside_the_library_are_refused(self):
+        self.add("uploads/secret.jpg")
+        for path in (
+            "uploads/secret.jpg",
+            "uploads/images/../secret.jpg",
+            "../../etc/passwd",
+            "uploads/images_other/x.jpg",
+            "uploads/images/.hidden/x.jpg",
+        ):
+            self.assertEqual(self.get("details", path=path).status_code, 400)
+            self.assertEqual(self.get("thumb", path=path).status_code, 400)
+            self.assertEqual(self.post("use", path=path).status_code, 400)
+            self.assertEqual(
+                self.edit(path, crop=HALF).status_code,
+                400,
+            )
+        for folder in ("uploads", "uploads/images/..", "/etc"):
+            self.assertEqual(self.get(folder=folder).status_code, 400)
+            response = self.post("upload", folder=folder, photo=self.image_file())
+            self.assertEqual(response.status_code, 400)
+
+    def test_credit_comes_from_the_folder(self):
+        credits = {p["name"]: p["credit"] for p in self.get().json()["photos"]}
+        self.assertEqual(credits["betway-1.jpg"], "Ashraf Hendricks")
+        self.assertEqual(credits["school.jpg"], "Judas Sekwela")
+        self.assertEqual(credits["map.png"], "")
+
+    def test_thumbnail(self):
+        response = self.get("thumb", path=f"{self.ashraf}/betway-1.jpg")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("betway-1_medium.jpg", response["Location"])
+
+    def test_size_is_chosen_for_the_layout(self):
+        path = f"{self.ashraf}/betway-1.jpg"
+        other = "uploads/images/Graphics/map.png"
+        response = self.client.post(
+            reverse("newsroom:photos.use"), {"path": [path, other]}
+        )
+        srcs = response.json()["srcs"]
+        self.assertEqual(
+            srcs[0],
+            "/media/_versions/images/photographers/Ashraf%20Hendricks/betway-1_extra_large.jpg",
+        )
+        self.assertIn("map_extra_large.png.jpg", srcs[1])
+        src = self.post("use", path=path, wide="1").json()["srcs"][0]
+        self.assertIn("betway-1_huge.jpg", src)
+        self.assertEqual(self.get("details", src=srcs[0]).json()["path"], path)
+        details = self.get("details", src="https://groundup.org.za" + src).json()
+        self.assertEqual(details["path"], path)
+        self.assertEqual((details["width"], details["height"]), (1500, 1000))
+        details = self.get("details", src=srcs[1]).json()
+        self.assertEqual(details["path"], other)
+
+    def test_upload(self):
+        self.get()  # fills the cache
+        response = self.post("upload", folder=self.ashraf, photo=self.image_file())
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["path"], f"{self.ashraf}/new_photo.jpg")
+        self.assertEqual(data["credit"], "Ashraf Hendricks")
+        self.assertEqual(self.names(self.get())[0], "new_photo.jpg")
+        again = self.post("upload", folder=self.ashraf, photo=self.image_file()).json()
+        self.assertNotEqual(again["path"], data["path"])
+
+    def test_upload_keeps_the_file_as_it_is(self):
+        upload = self.image_file()
+        data = upload.read()
+        upload.seek(0)
+        path = self.post("upload", folder=self.ashraf, photo=upload).json()["path"]
+        with open(os.path.join(self.media_root, path), "rb") as f:
+            self.assertEqual(f.read(), data)
+
+    def test_sideways_phone_photo_is_turned(self):
+        from PIL import Image
+
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        upload = self.image_file(exif=exif)
+        path = self.post("upload", folder=self.ashraf, photo=upload).json()["path"]
+        self.assertEqual(self.size_of(path), (1000, 1500))
+
+    def test_upload_refuses_what_is_not_a_photo(self):
+        from unittest.mock import patch
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        bad = SimpleUploadedFile("page.jpg", b"<script>alert(1)</script>")
+        response = self.post("upload", folder=self.ashraf, photo=bad)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Please use a JPEG", response.json()["error"])
+        bitmap = self.image_file("x.bmp", fmt="BMP")
+        response = self.post("upload", folder=self.ashraf, photo=bitmap)
+        self.assertEqual(response.status_code, 400)
+        with patch("newsroom.photo_library.MAX_UPLOAD_SIZE", 100):
+            response = self.post("upload", folder=self.ashraf, photo=self.image_file())
+        self.assertIn("larger than", response.json()["error"])
+        self.assertEqual(self.post("upload", folder=self.ashraf).status_code, 400)
+
+    def test_upload_gets_the_right_extension(self):
+        upload = self.image_file("page.html")
+        path = self.post("upload", folder=self.ashraf, photo=upload).json()["path"]
+        self.assertEqual(path, f"{self.ashraf}/page.jpg")
+
+    def test_new_folder(self):
+        parent = "uploads/images/photographers"
+        response = self.post("folder", parent=parent, name="  Thembi Siaga/.. ")
+        self.assertEqual(response.json()["path"], f"{parent}/Thembi Siaga")
+        response = self.post("folder", parent=parent, name="Thembi Siaga")
+        self.assertIn("already", response.json()["error"])
+        self.assertEqual(self.post("folder", parent=parent, name="..").status_code, 400)
+
+    def edit(self, path, **edits):
+        import json
+
+        return self.post("edit", path=path, edits=json.dumps(edits))
+
+    def open(self, path):
+        from PIL import Image
+
+        with Image.open(os.path.join(self.media_root, path)) as im:
+            im.load()
+            return im
+
+    def noisy(self, path, size=(1500, 1000), **options):
+        from PIL import Image
+
+        im = Image.effect_noise(size, 90).convert("RGB")
+        full = os.path.join(self.media_root, path)
+        im.save(full, quality=95, **options)
+        return path
+
+    def test_crop_makes_a_copy(self):
+        path = f"{self.ashraf}/betway-1.jpg"
+        data = self.edit(path, crop=HALF).json()
+        self.assertEqual(data["path"], f"{self.ashraf}/betway-1_crop.jpg")
+        self.assertEqual((data["width"], data["height"]), (750, 500))
+        self.assertEqual(self.size_of(path), (1500, 1000))
+        self.assertNotEqual(self.edit(path, crop=HALF).json()["path"], data["path"])
+        again = self.edit(data["path"], turn=90).json()
+        self.assertEqual(again["path"], f"{self.ashraf}/betway-1_edited.jpg")
+
+    def test_bad_edits(self):
+        path = f"{self.ashraf}/betway-1.jpg"
+        for edits in (
+            {},
+            {"crop": {"x": 0, "y": 0, "w": 0.01, "h": 0.5}},
+            {"crop": {"x": -1, "y": 0, "w": 0.5, "h": 0.5}},
+            {"crop": {"x": float("nan"), "y": 0, "w": 0.5, "h": 0.5}},
+            {"crop": {"x": "x", "y": 0, "w": 0.5, "h": 0.5}},
+            {"crop": {"x": 0}},
+            {"crop": 5},
+            {"turn": 45},
+            {"turn": [90]},
+            {"angle": 80},
+            {"areas": [{"kind": "wobble", **HALF}]},
+            {"areas": [5]},
+            {"areas": "x"},
+            {"areas": [{"kind": "blur", **HALF}] * 100},
+            {"light": {"brightness": 7}},
+            {"light": {"shadows": -1}},
+            {"light": [1]},
+        ):
+            with self.subTest(edits=edits):
+                self.assertEqual(self.edit(path, **edits).status_code, 400)
+        for text in ("", "[]", "nonsense"):
+            response = self.post("edit", path=path, edits=text)
+            self.assertEqual(response.status_code, 400)
+
+    def test_turn_is_clockwise(self):
+        from PIL import Image
+
+        path = f"{self.ashraf}/turn.png"
+        im = Image.new("RGB", (300, 200), "white")
+        im.paste("red", (0, 0, 100, 100))  # top left
+        im.save(os.path.join(self.media_root, path))
+        turned = self.open(self.edit(path, turn=90).json()["path"])
+        self.assertEqual(turned.size, (200, 300))
+        self.assertEqual(turned.convert("RGB").getpixel((150, 50)), (255, 0, 0))
+
+    def test_straighten_leaves_no_empty_corners(self):
+        path = f"{self.ashraf}/betway-1.jpg"
+        for angle in (-10, 4.5):
+            im = self.open(self.edit(path, angle=angle).json()["path"])
+            self.assertEqual(im.size, (1500, 1000))
+            for corner in ((0, 0), (1499, 0), (0, 999), (1499, 999)):
+                self.assertGreater(im.getpixel(corner)[2], 140)
+
+    def test_covered_area_is_black(self):
+        path = self.noisy(f"{self.ashraf}/id-book.jpg")
+        area = {"kind": "cover", "x": 0.2, "y": 0.2, "w": 0.2, "h": 0.1}
+        im = self.open(self.edit(path, areas=[area]).json()["path"])
+        self.assertLess(max(hi for _, hi in im.crop((304, 204, 596, 296)).getextrema()), 12)
+        self.assertGreater(im.crop((700, 500, 900, 600)).getextrema()[0][1], 200)
+
+    def test_blur_throws_the_detail_away(self):
+        from PIL import ImageStat
+
+        path = self.noisy(f"{self.ashraf}/face.jpg")
+        area = {"kind": "blur", "x": 0.2, "y": 0.2, "w": 0.4, "h": 0.4}
+        im, again = [
+            self.open(self.edit(path, areas=[area]).json()["path"]).convert("L")
+            for _ in range(2)
+        ]
+        inside = ImageStat.Stat(im.crop((400, 300, 800, 500))).stddev[0]
+        outside = ImageStat.Stat(im.crop((1000, 700, 1400, 900))).stddev[0]
+        self.assertLess(inside, 20)
+        self.assertGreater(outside, 50)
+        spots = [(x, y) for x in (400, 600, 800) for y in (300, 400, 500)]
+        apart = [abs(im.getpixel(spot) - again.getpixel(spot)) for spot in spots]
+        self.assertGreater(max(apart), 3)
+
+    def mark(self, *points, **values):
+        return {"points": points, "size": 0.1, "color": "#ffeb3b", **values}
+
+    def test_highlight(self):
+        from PIL import Image
+
+        path = f"{self.ashraf}/page.png"
+        im = Image.new("RGB", (400, 200), "white")
+        im.paste("black", (0, 0, 100, 200))
+        im.save(os.path.join(self.media_root, path))
+        across = self.mark([0.1, 0.5], [0.9, 0.5])
+        data = self.edit(path, marks=[across]).json()
+        new = self.open(data["path"])
+        self.assertEqual(new.getpixel((250, 100)), (255, 235, 59))
+        self.assertEqual(new.getpixel((250, 117)), (255, 235, 59))
+        self.assertEqual(new.getpixel((250, 125)), (255, 255, 255))
+        self.assertEqual(new.getpixel((60, 100)), (0, 0, 0))
+        # nothing is hidden, so this is an ordinary copy
+        self.assertEqual(data["path"], f"{self.ashraf}/page_edited.png")
+        self.assertFalse(RedactedPhoto.objects.exists())
+
+    def test_highlight_on_a_transparent_image(self):
+        from PIL import Image
+
+        path = f"{self.ashraf}/logo.png"
+        Image.new("RGBA", (400, 200)).save(os.path.join(self.media_root, path))
+        marks = [self.mark([0.1, 0.5], [0.9, 0.5])]
+        new = self.open(self.edit(path, marks=marks).json()["path"])
+        self.assertEqual(new.getpixel((200, 100)), (255, 235, 59, 255))
+        self.assertEqual(new.getpixel((200, 20))[3], 0)
+
+    def test_highlight_does_not_uncover_anything(self):
+        path = self.noisy(f"{self.ashraf}/face.jpg")
+        areas = [{"kind": "cover", "x": 0.2, "y": 0.2, "w": 0.2, "h": 0.2}]
+        marks = [self.mark([0.1, 0.3], [0.5, 0.3])]
+        data = self.edit(path, areas=areas, marks=marks).json()
+        im = self.open(data["path"])
+        self.assertLess(max(im.getpixel((im.width * 3 // 10, im.height * 3 // 10))), 5)
+        self.assertEqual(RedactedPhoto.objects.get().redacted, data["path"])
+
+    def test_bad_highlights(self):
+        path = self.noisy(f"{self.ashraf}/face.jpg")
+        good = self.mark([0.1, 0.5], [0.9, 0.5])
+        for bad in (
+            {"color": "red"},
+            {"color": None},
+            {"size": 0},
+            {"size": 5},
+            {"points": []},
+            {"points": [[0.1, 0.5]]},
+            {"points": [[0.1, 0.5], [0.1]]},
+            {"points": [[0.1, 0.5], [0.1, 9]]},
+            {"points": [[0.1, 0.5], [0.1, "0.5"]]},
+            {"points": [[0.1, 0.5]] * 10001},
+        ):
+            with self.subTest(bad=str(bad)[:60]):
+                self.assertEqual(self.edit(path, marks=[{**good, **bad}]).status_code, 400)
+        for marks in ("x", ["x"], [good] * 101):
+            self.assertEqual(self.edit(path, marks=marks).status_code, 400)
+
+    def test_blurred_text_keeps_only_a_few_colours(self):
+        from PIL import Image, ImageDraw
+
+        from newsroom import photo_edits
+
+        im = Image.new("RGB", (1000, 400), "white")
+        for x in range(100, 900, 40):
+            ImageDraw.Draw(im).rectangle((x, 150, x + 15, 250), fill="black")
+        area = {"kind": "blur", "x": 0.1, "y": 0.375, "w": 0.8, "h": 0.25}
+        with mock.patch.object(photo_edits, "BLUR_NOISE", 0):
+            blurred = photo_edits.apply(im, photo_edits.clean({"areas": [area]}))
+        line = [blurred.getpixel((x, 200))[0] for x in range(150, 850)]
+        self.assertLess(max(line) - min(line), 25)
+
+    def test_hidden_things_do_not_lead_to_the_original(self):
+        from PIL import Image
+
+        exif = Image.Exif()
+        exif[0x010E] = "Thandi M, aged 14, outside court"
+        path = self.noisy(
+            f"{self.ashraf}/thandi.jpg", exif=exif.tobytes(), comment=b"Thandi comment"
+        )
+        area = {"kind": "blur", "x": 0.2, "y": 0.2, "w": 0.4, "h": 0.4}
+        data = self.edit(path, areas=[area]).json()
+        self.assertRegex(data["name"], r"^photo-[0-9a-f]{12}\.jpg$")
+        self.assertEqual(data["credit"], "Ashraf Hendricks")
+        with open(os.path.join(self.media_root, data["path"]), "rb") as f:
+            self.assertNotIn(b"Thandi", f.read())
+        data = self.edit(path, turn=180).json()
+        self.assertIn("Thandi", data["suggested_caption"])
+
+    def redact(self, path, **params):
+        import json
+
+        area = {"kind": "cover", "x": 0.2, "y": 0.2, "w": 0.2, "h": 0.1}
+        edits = json.dumps({"areas": [area]})
+        return self.post("edit", path=path, edits=edits, **params).json()
+
+    def public(self, path):
+        return os.path.exists(os.path.join(self.media_root, path))
+
+    def article(self, path, title="Court case", **kwargs):
+        with self.captureOnCommitCallbacks(execute=True):
+            article = Article.objects.create(
+                title=title,
+                category=Category.objects.get_or_create(name="News", slug="news")[0],
+                body=f'<p>Text.</p><p><img src="{self.src(path)}"></p>' if path else "",
+                **kwargs,
+            )
+        return article
+
+    def src(self, path):
+        return self.post("use", path=path).json()["srcs"][0]
+
+    def test_original_is_private_after_saving(self):
+        path = self.noisy(f"{self.ashraf}/Thandi (14) & co.jpg")
+        article = self.article(path)
+        sizes = "_versions/images/photographers/Ashraf Hendricks/Thandi (14) & co"
+        self.get("thumb", path=path)
+        self.assertTrue(self.public(f"{sizes}_extra_large.jpg"))
+        old_size = self.add(f"{self.ashraf}/Thandi (14) & co_large.jpg")
+        crop = self.edit(path, crop=HALF).json()["path"]
+        neighbour = self.add(f"{self.ashraf}/Thandi (14) & co 2.jpg")
+
+        uses = self.get("uses", path=path, page=article.get_absolute_url(), src=self.src(path))
+        self.assertEqual(uses.json()["uses"], [])
+        data = self.redact(path)
+        self.assertTrue(self.public(path))
+        with self.captureOnCommitCallbacks(execute=True):
+            article.body = article.body.replace(self.src(path), self.src(data["path"]))
+            article.save()
+        for name in (path, old_size, crop):
+            self.assertFalse(self.public(name), name)
+        self.assertEqual(
+            [n for n in os.listdir(os.path.join(self.media_root, os.path.dirname(sizes)))
+             if "Thandi" in n],
+            [],
+        )
+        self.assertTrue(self.public(neighbour))
+        self.assertTrue(self.public(data["path"]))
+        self.assertNotIn("Thandi (14) & co.jpg", self.names(self.get(q="Thandi")))
+
+        record = RedactedPhoto.objects.get()
+        self.assertIsNotNone(record.made_private)
+        self.assertEqual(record.user, self.staff)
+        url = reverse("newsroom:photos.original", args=[record.pk])
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("no-store", response["Cache-Control"])
+        response.close()
+        self.client.logout()
+        self.assertEqual(self.client.get(url).status_code, 403)
+
+    def test_original_stays_while_it_is_used(self):
+        from filebrowser.base import FileObject
+
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        other = self.article(path, title="Another story")
+        article = self.article(path, summary_image=FileObject(path))
+        uses = self.get("uses", path=path, page=article.get_absolute_url(), src=self.src(path))
+        data = self.redact(path)
+        self.assertEqual(
+            sorted(uses.json()["uses"]),
+            ["the article “Another story”", "the summary image of article “Court case”"],
+        )
+        new = self.src(data["path"])
+        with self.captureOnCommitCallbacks(execute=True):
+            article.body = article.body.replace(self.src(path), new)
+            article.save()
+        self.assertTrue(self.public(path))
+        self.assertIsNone(RedactedPhoto.objects.get().made_private)
+        with self.captureOnCommitCallbacks(execute=True):
+            other.body = "<p>No photo.</p>"
+            other.save()
+            article.summary_image = FileObject(data["path"])
+            article.save()
+        self.assertFalse(self.public(path))
+
+    def test_original_can_stay_public(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        self.article(self.redact(path, hide_original="0")["path"])
+        self.assertTrue(self.public(path))
+        self.staff.is_superuser = True
+        self.staff.save()
+        url = reverse("admin:newsroom_redactedphoto_changelist")
+        self.assertContains(self.client.get(url), "chosen by the editor")
+        pk = RedactedPhoto.objects.get().pk
+        self.client.post(url, {"action": "make_private", "_selected_action": [pk]})
+        self.assertFalse(self.public(path))
+
+    def save(self, article, **values):
+        with self.captureOnCommitCallbacks(execute=True):
+            for name, value in values.items():
+                setattr(article, name, value)
+            article.save()
+
+    def test_other_uses_on_the_same_page(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        src = self.src(path)
+        article = self.article(path)
+        page = article.get_absolute_url()
+        uses = self.get("uses", path=path, page=page).json()["uses"]
+        self.assertEqual(uses, ["this article"])
+        self.save(article, body=f'<p><img src="{src}"></p><p><img src="{src}"></p>')
+        uses = self.get("uses", path=path, page=page, src=src).json()["uses"]
+        self.assertEqual(uses, ["another place in this article"])
+        self.save(article, body=article.body.replace(src, self.src(self.redact(path)["path"]), 1))
+        self.assertTrue(self.public(path))
+
+    def test_original_is_private_when_the_last_page_drops_it(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        other = self.article(path, title="Other")
+        self.article(self.redact(path)["path"])
+        self.assertTrue(self.public(path))
+        with self.captureOnCommitCallbacks(execute=True):
+            other.delete()
+        self.assertFalse(self.public(path))
+
+    def test_redacting_twice_hides_the_first_original_too(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        first = self.redact(path, hide_original="0")["path"]
+        article = self.article(first)
+        other = self.article(path, title="Other")
+        self.assertTrue(self.public(path))
+        src = self.src(first)
+        uses = self.get("uses", path=first, page=article.get_absolute_url(), src=src)
+        self.assertEqual(uses.json()["uses"], ["the article “Other”"])
+        self.save(article, body=article.body.replace(src, self.src(self.redact(first)["path"])))
+        self.assertFalse(self.public(first))
+        self.save(other, body="")
+        self.assertFalse(self.public(path))
+
+    def test_link_to_the_original(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        self.assertEqual(self.get("details", path=path).json()["original_url"], "")
+        first = self.redact(path)["path"]
+        self.article(first)
+        self.assertFalse(self.public(path))
+        second = self.redact(first)["path"]
+        crop = self.edit(second, crop=HALF).json()["path"]
+        for redacted in (first, second, crop):
+            url = self.get("details", path=redacted).json()["original_url"]
+            record = RedactedPhoto.objects.get(redacted=first)
+            self.assertEqual(url, reverse("newsroom:photos.original", args=[record.pk]))
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertEqual(Client().get(url).status_code, 403)
+        photos = {p["path"]: p for p in self.get(folder=self.ashraf).json()["photos"]}
+        self.assertEqual(photos[second]["original_url"], url)
+
+    def test_crop_that_is_used_elsewhere(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        crop = self.edit(path, crop=HALF).json()["path"]
+        self.article(crop, title="Other")
+        self.article(self.redact(path)["path"])
+        self.assertFalse(self.public(path))
+        self.assertTrue(self.public(crop))
+        self.staff.is_superuser = True
+        self.staff.save()
+        url = reverse("admin:newsroom_redactedphoto_changelist")
+        self.assertContains(self.client.get(url), "a copy is used in")
+        post = {"action": "make_public", "_selected_action": [RedactedPhoto.objects.get().pk]}
+        self.assertContains(self.client.post(url, post, follow=True), "is now public")
+        self.assertTrue(self.public(path))
+
+    def test_names_of_private_photos_are_not_used_again(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        crop = self.edit(path, crop=HALF).json()["path"]
+        self.article(self.redact(path)["path"])
+        self.assertFalse(self.public(crop))
+        new = self.post("upload", folder=self.ashraf, photo=self.image_file("march.jpg"))
+        self.assertNotEqual(new.json()["path"], path)
+
+    def test_photo_that_is_only_named_like_a_copy(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        other = self.noisy(f"{self.ashraf}/march_crop_farmers.jpg")
+        self.article(self.redact(path)["path"])
+        self.assertTrue(self.public(other))
+
+    def test_photo_with_a_percent_sign_in_its_name(self):
+        from filebrowser.base import FileObject
+
+        from newsroom import private_originals
+
+        path = self.noisy(f"{self.ashraf}/a%20b.jpg")
+        self.article(None, primary_image=FileObject(path))
+        self.assertEqual(len(private_originals.still_used(path)), 1)
+
+    def tell(self, article):
+        from newsroom import private_originals
+
+        said = []
+        fake = mock.Mock(**{
+            f"{level}.side_effect": lambda request, text: said.append(text)
+            for level in ("info", "warning", "error")
+        })
+        with mock.patch.object(private_originals, "messages", fake):
+            with self.captureOnCommitCallbacks(execute=True):
+                article.save()
+                private_originals.tell_editor(None, article)
+        return said
+
+    def test_editor_is_told_what_happened_to_the_original(self):
+        from newsroom import private_originals
+
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        old = self.src(path)
+        other = self.article(path, title="Other")
+        article = self.article(self.redact(path)["path"])
+        said = self.tell(article)
+        self.assertEqual(len(said), 1)
+        self.assertIn("is still public because it is used in", said[0])
+        self.assertIn("“Other”", said[0])
+        with mock.patch.object(private_originals.shutil, "move", side_effect=OSError):
+            self.save(other, body="")
+            self.assertIn("could not be moved", self.tell(article)[0])
+        self.assertIn("is now staff only", self.tell(article)[0])
+        # another editor had the old photo open
+        other = Article.objects.get(pk=other.pk)
+        other.body = f'<p><img src="{old}"></p>'
+        self.assertIn("won't show here", self.tell(other)[0])
+
+    def test_revert_does_not_bring_the_original_back(self):
+        self.staff.is_superuser = True
+        self.staff.save()
+        for hide in "10":
+            path = self.noisy(f"{self.ashraf}/march{hide}.jpg")
+            article = self.article(path, title=f"Revert {hide}")
+            new = self.src(self.redact(path, hide_original=hide)["path"])
+            self.save(article, body=f'<p><img src="{new}"></p>')
+            entry = article.history.order_by("-pk").first()
+            url = reverse("admin:newsroom_articlehistory_revert", args=[entry.pk, "body"])
+            self.assertContains(self.client.post(url, follow=True), "was not changed")
+            article.refresh_from_db()
+            self.assertNotIn(f"march{hide}", article.body)
+
+    def test_phone_photo_with_a_second_picture_inside(self):
+        import io
+
+        from PIL import Image
+
+        im = Image.effect_noise((1500, 1000), 30).convert("RGB")
+        exif = Image.Exif()
+        exif[0x010E] = "A march in Khayelitsha on Tuesday"
+        exif.get_ifd(0x8825)[1] = "S"
+        out = io.BytesIO()
+        im.save(out, "MPO", save_all=True, append_images=[im.resize((750, 500))], exif=exif)
+        photo = self.image_file("IMG_1.jpg")
+        photo.file, photo.size = out, len(out.getvalue())
+        out.seek(0)
+        data = self.post("upload", folder=self.ashraf, photo=photo).json()
+        self.assertTrue(data["can_edit"])
+        self.assertEqual(data["suggested_caption"], "A march in Khayelitsha on Tuesday")
+        with Image.open(os.path.join(self.media_root, data["path"])) as saved:
+            self.assertEqual(saved.n_frames, 2)
+            saved.seek(1)
+            saved.load()
+            saved.seek(0)
+            self.assertNotIn(0x8825, saved.getexif())
+        self.assertEqual(self.edit(data["path"], turn=90).status_code, 200)
+
+    def test_two_redactions_of_one_photo(self):
+        from newsroom import private_originals
+
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        crop = self.edit(path, crop=HALF).json()["path"]
+        other = self.article(crop, title="Another story")
+        data = self.redact(path)
+        uses = self.get("uses", path=path).json()["uses"]
+        self.assertEqual(uses, ["the article “Another story”"])
+        self.article(data["path"])
+        self.assertFalse(self.public(path))
+        self.assertTrue(self.public(crop))
+        self.assertFalse(RedactedPhoto.objects.exclude(made_private=None).exists())
+        with self.captureOnCommitCallbacks(execute=True):
+            new = self.src(self.redact(crop)["path"])
+            other.body = other.body.replace(self.src(crop), new)
+            other.save()
+        self.assertFalse(self.public(crop))
+        first, second = RedactedPhoto.objects.order_by("pk")
+        for record in (first, second):
+            self.assertIsNotNone(record.made_private)
+            self.assertIsNotNone(private_originals.original_file(record))
+        private_originals.make_public(first)
+        self.assertTrue(self.public(path))
+        self.assertTrue(self.public(crop))
+        self.assertFalse(RedactedPhoto.objects.exclude(made_private=None).exists())
+
+    def test_finds_every_kind_of_use(self):
+        from django.contrib.flatpages.models import FlatPage
+
+        from newsroom import private_originals
+
+        path = f"{self.ashraf}/betway-1.jpg"
+        self.assertEqual(private_originals.still_used(path), [])
+        for address in (
+            "/media/uploads/images/photographers/Ashraf%20Hendricks/betway-1.jpg",
+            "/media/uploads/images/photographers/Ashraf Hendricks/betway-1_large.jpg",
+            "https://groundup.org.za/media/_versions/images/photographers/"
+            "Ashraf%20Hendricks/betway-1_extra_large.jpg?x=1",
+        ):
+            page = FlatPage.objects.create(url="/x/", title="X", content=f'<img src="{address}">')
+            self.assertEqual(len(private_originals.still_used(path)), 1, address)
+            page.delete()
+        for address in (
+            "/media/uploads/images/photographers/Ashraf%20Hendricks/betway-10.jpg",
+            "/media/uploads/images/photographers/Ashraf%20Hendricks/betway-1.jpgx",
+            "/media/uploads/images/betway-1.jpg",
+        ):
+            page = FlatPage.objects.create(url="/x/", title="X", content=f'<img src="{address}">')
+            self.assertEqual(private_originals.still_used(path), [], address)
+            page.delete()
+
+    def test_saving_works_when_the_original_cannot_be_moved(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        data = self.redact(path)
+        with override_settings(PRIVATE_MEDIA_ROOT=os.path.join(self.media_root, "oops")):
+            with self.assertLogs("newsroom.private_originals", "ERROR"):
+                self.article(data["path"])
+        self.assertTrue(self.public(path))
+        self.assertEqual(Article.objects.count(), 1)
+
+    def test_saving_works_when_anything_goes_wrong(self):
+        from newsroom import private_originals
+
+        for name in ("_changed", "_tell"):
+            with mock.patch.object(private_originals, name, side_effect=RuntimeError):
+                with self.assertLogs("django.test", "ERROR"):
+                    with self.captureOnCommitCallbacks(execute=True):
+                        article = Article.objects.create(
+                            title="Fine",
+                            body="<p>Text.</p>",
+                            category=Category.objects.get_or_create(name="News", slug="news")[0],
+                        )
+                        private_originals.tell_editor(None, article)
+        self.assertEqual(Article.objects.count(), 2)
+
+    def test_a_failed_move_is_undone(self):
+        from unittest import mock
+
+        from newsroom import private_originals
+
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        self.src(path)
+        self.redact(path)
+        real, calls = private_originals.shutil.move, []
+
+        def move(old, new):
+            calls.append(old)
+            if len(calls) == 2:
+                raise OSError("full")
+            return real(old, new)
+
+        with mock.patch.object(private_originals.shutil, "move", move):
+            done = private_originals.make_private(RedactedPhoto.objects.all())
+        self.assertEqual(done, [])
+        self.assertTrue(self.public(path))
+
+    def test_originals_in_the_admin(self):
+        path = self.noisy(f"{self.ashraf}/march.jpg")
+        self.redact(path)  # never saved in an article, so not listed
+        self.article(self.redact(path)["path"])
+        self.assertFalse(self.public(path))
+        url = reverse("admin:newsroom_redactedphoto_changelist")
+        response = self.client.get(url)
+        self.assertContains(response, "march.jpg")
+        self.assertEqual(response.context["cl"].result_count, 1)
+        pk = RedactedPhoto.objects.get(saved=True).pk
+        post = {"action": "make_public", "_selected_action": [pk]}
+        self.client.post(url, post)
+        self.assertFalse(self.public(path))  # no permission
+        self.staff.is_superuser = True
+        self.staff.save()
+        self.add(path)
+        self.assertContains(self.client.post(url, post, follow=True), "another photo")
+        self.assertEqual(self.size_of(path), (1500, 1000))
+        os.remove(os.path.join(self.media_root, path))
+        self.client.post(url, post)
+        self.assertTrue(self.public(path))
+        with self.captureOnCommitCallbacks(execute=True):
+            Article.objects.get().save()
+        self.assertTrue(self.public(path))
+        self.client.post(url, {**post, "action": "make_private"})
+        self.assertFalse(self.public(path))
+
+    def test_light(self):
+        path = f"{self.ashraf}/betway-1.jpg"  # (10, 90, 160)
+        before = self.open(path).getpixel((700, 500))
+
+        def after(**light):
+            im = self.open(self.edit(path, light=light).json()["path"])
+            return im.getpixel((700, 500))
+
+        self.assertGreater(after(brightness=0.5)[1], before[1] + 20)
+        self.assertLess(after(brightness=-0.5)[1], before[1] - 20)
+        self.assertGreater(after(shadows=1)[1], before[1] + 20)
+        self.assertLess(after(warmth=1)[2], before[2] - 10)
+        contrast = after(contrast=1)
+        self.assertLess(contrast[1], before[1])
+        self.assertGreater(contrast[2], before[2])
+
+    def test_every_kind_of_image_can_be_edited(self):
+        from PIL import Image
+
+        everything = {
+            "turn": 90,
+            "angle": 3,
+            "areas": [{"kind": "cover", **HALF}, {"kind": "blur", **HALF}],
+            "crop": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8},
+            "light": {"brightness": 0.2, "sharpness": 1, "shadows": 0.5},
+        }
+        for name, mode in (
+            ("a.jpg", "L"),
+            ("b.jpg", "CMYK"),
+            ("c.png", "RGBA"),
+            ("d.png", "P"),
+            ("e.png", "LA"),
+            ("f.gif", "P"),
+            ("g.webp", "RGBA"),
+            ("h.png", "1"),
+        ):
+            with self.subTest(name=name, mode=mode):
+                path = f"{self.ashraf}/{name}"
+                Image.new(mode, (400, 300)).save(os.path.join(self.media_root, path))
+                response = self.edit(path, **everything)
+                self.assertEqual(response.status_code, 200, response.content)
+                self.assertEqual(response.json()["width"], 240)
+
+    def test_caption_in_the_file_is_suggested(self):
+        from PIL import Image
+
+        for text, expected in (
+            ("Residents of Kya Sands queue.", "Residents of Kya Sands queue."),
+            ("OLYMPUS DIGITAL CAMERA", ""),
+        ):
+            exif = Image.Exif()
+            exif[0x010E] = text
+            path = self.add(f"{self.ashraf}/captioned.jpg", exif=exif)
+            data = self.get("details", path=path).json()
+            self.assertEqual(data["suggested_caption"], expected)
+
+    def test_photo_that_cannot_be_read(self):
+        path = f"{self.ashraf}/broken.jpg"
+        with open(os.path.join(self.media_root, path), "wb") as f:
+            f.write(b"nope")
+        self.assertEqual(self.get("details", path=path).status_code, 400)
+        self.assertEqual(self.post("use", path=path).status_code, 400)
+        self.assertEqual(self.get("thumb", path=path).status_code, 302)
+
+    def test_upload_named_like_a_version_is_still_listed(self):
+        self.add(f"{self.ashraf}/march.jpg")
+        response = self.post(
+            "upload", folder=self.ashraf, photo=self.image_file("march_extra_large.jpg")
+        )
+        self.assertEqual(response.json()["name"], "march-extra_large.jpg")
+        self.assertIn("march-extra_large.jpg", self.names(self.get(folder=self.ashraf)))
+
+    def test_turned_photo_keeps_its_caption_but_not_its_place(self):
+        from PIL import Image
+
+        exif = Image.Exif()
+        exif[0x0112] = 6
+        exif[0x010E] = "Learners march to Parliament"
+        exif.get_ifd(0x8825)[1] = "S"
+        response = self.post(
+            "upload", folder=self.ashraf, photo=self.image_file(exif=exif.tobytes())
+        )
+        photo = response.json()
+        self.assertEqual(photo["suggested_caption"], "Learners march to Parliament")
+        with Image.open(os.path.join(self.media_root, photo["path"])) as im:
+            self.assertEqual(im.size, (1000, 1500))
+            self.assertFalse(im.getexif().get_ifd(0x8825))
+
+    def test_people_have_folders_first_and_then_authors(self):
+        Author.objects.create(first_names="Joel", last_name="Cedras")
+        Author.objects.create(first_names="ashraf", last_name="Hendricks")
+        people = self.get("people").json()["people"]
+        self.assertEqual(
+            [(p["name"], p["photos"]) for p in people],
+            [("Judas Sekwela", 1), ("Ashraf Hendricks", 2), ("Joel Cedras", 0)],
+        )
+        self.assertEqual(people[1]["path"], self.ashraf)
+        self.assertEqual(people[2]["path"], "")
+
+    def test_new_photographer_with_an_apostrophe(self):
+        response = self.post(
+            "folder", parent="uploads/images/photographers", name="J.P. O'Brien"
+        )
+        self.assertEqual(
+            response.json()["path"], "uploads/images/photographers/J.P. O'Brien"
+        )
+
+    def test_enlarge_link_when_the_name_contains_a_size(self):
+        from bs4 import BeautifulSoup
+
+        from newsroom.utils import linkImages
+
+        soup = BeautifulSoup(
+            '<p><img src="/media/_versions/images/x_huge_crowd_huge.jpg"></p>',
+            "html.parser",
+        )
+        self.assertEqual(
+            linkImages(soup).find("a")["href"], "/media/uploads/images/x_huge_crowd.jpg"
+        )
 
 
 class EnlargedImageTest(TestCase):

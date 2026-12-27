@@ -489,6 +489,7 @@
     <div id="article_body"
          {% if can_edit %}
          class="editable"
+         {% if article.undistracted_layout %}data-wide-photos{% endif %}
          {% endif %}>
         {{article_body|safe}}
     </div>
